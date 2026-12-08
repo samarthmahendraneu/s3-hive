@@ -173,13 +173,16 @@ jobs:
           fi
 
       - name: Update Homebrew tap repository (when HOMEBREW_TAP_TOKEN is configured)
-        if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         shell: bash
         run: |
           set -euo pipefail
+          if [ -z "${HOMEBREW_TAP_TOKEN:-}" ]; then
+            echo "HOMEBREW_TAP_TOKEN secret not set; skipping Homebrew tap push."
+            exit 0
+          fi
           if [ ! -f release-assets/s3-hive.rb ]; then
             echo "No rendered release-assets/s3-hive.rb found; skipping tap push." >&2
             exit 0
