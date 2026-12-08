@@ -32,6 +32,9 @@ class S3HiveViewModel(application: Application) : AndroidViewModel(application) 
     @Volatile
     private var handle: Long = 0L
 
+    @Volatile
+    private var pendingDeepLink: String? = null
+
     private val prefs = application.getSharedPreferences("s3hive_prefs", Context.MODE_PRIVATE)
 
     private val powerReceiver = object : BroadcastReceiver() {
@@ -100,6 +103,11 @@ class S3HiveViewModel(application: Application) : AndroidViewModel(application) 
             refreshPowerTelemetrySync(appActive = true)
             refreshAllSync()
             runSimulation(6, 3, 85, true)
+            val queued = pendingDeepLink
+            if (queued != null) {
+                pendingDeepLink = null
+                handleScannedOrDeepLink(queued)
+            }
         }
     }
 
@@ -407,16 +415,26 @@ class S3HiveViewModel(application: Application) : AndroidViewModel(application) 
     fun handleScannedOrDeepLink(raw: String) {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return
+        val normalized = if (trimmed.startsWith("s3hive://")) {
+            "s3fly://" + trimmed.removePrefix("s3hive://")
+        } else {
+            trimmed
+        }
+        if (handle == 0L) {
+            pendingDeepLink = normalized
+            setBanner("Opening S3-Hive link as soon as engine finishes starting...", isError = false)
+            return
+        }
         if (!prefs.getBoolean("onboarding_complete", false)) {
             prefs.edit().putBoolean("onboarding_complete", true).apply()
             _state.update { it.copy(onboardingComplete = true) }
         }
-        if (trimmed.startsWith("s3fly://identity?")) {
-            linkUserIdentity(trimmed)
-        } else if (trimmed.startsWith("s3fly://join?") || trimmed.startsWith("magnet:?")) {
-            joinHiveByLink(trimmed)
+        if (normalized.startsWith("s3fly://identity?")) {
+            linkUserIdentity(normalized)
+        } else if (normalized.startsWith("s3fly://join?") || normalized.startsWith("magnet:?")) {
+            joinHiveByLink(normalized)
         } else {
-            linkUserIdentity(trimmed)
+            linkUserIdentity(normalized)
         }
     }
 

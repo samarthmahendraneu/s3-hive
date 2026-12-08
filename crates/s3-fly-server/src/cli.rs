@@ -113,6 +113,10 @@ struct Args {
     /// Attach an encrypted S3 Cloud Witness on boot (`id|endpoint|bucket|access_key|secret_key[|region][|zone][|prefix]`; env: S3_HIVE_S3_WITNESS)
     #[arg(long)]
     s3_witness: Vec<String>,
+
+    /// Optional Web UI passcode hash/secret on boot (env: S3_HIVE_WEB_PASSCODE)
+    #[arg(long)]
+    web_passcode: Option<String>,
 }
 
 fn env_str(key: &str) -> Option<String> {
@@ -418,7 +422,11 @@ pub async fn run_cli(bin_name: &'static str) -> Result<()> {
     );
 
     let web_auth = Arc::new(WebUiAuth::open(&data_dir));
-    if let Some(passcode) = env_str("S3_HIVE_WEB_PASSCODE") {
+    if let Some(passcode) = args
+        .web_passcode
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| env_str("S3_HIVE_WEB_PASSCODE"))
+    {
         web_auth.set_passcode(Some(&passcode));
     }
     let app = build_router_with_options(hive, endpoint_url, web_auth, require_s3_auth);

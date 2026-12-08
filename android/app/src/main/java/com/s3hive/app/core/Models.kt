@@ -70,6 +70,7 @@ data class HiveGroupItem(
     val totalDevices: Int,
     val buckets: List<String>,
     val magnetUri: String,
+    val qrUri: String = "",
     val storage: HiveStorageBreakdown,
     val devices: List<HiveDeviceItem>,
 )
@@ -309,6 +310,7 @@ object HiveJsonParser {
                     totalDevices = g.optInt("total_devices", devs.size),
                     buckets = gBuckets,
                     magnetUri = g.optString("magnet_uri", ""),
+                    qrUri = g.optString("qr_uri", "").ifBlank { g.optString("magnet_uri", "") },
                     storage = storage,
                     devices = devs,
                 )

@@ -239,8 +239,9 @@ struct DriveView: View {
 
     @ViewBuilder
     private func heroStatusCard(palette: HivePalette, tech: Bool) -> some View {
-        let onlineCount = activeHive?.online_devices ?? max(1, engine.nodes.count)
-        let totalCount = activeHive?.total_devices ?? max(1, engine.nodes.count)
+        let fallbackCount = engine.isBooted ? max(1, engine.nodes.count) : 0
+        let onlineCount = activeHive?.online_devices ?? fallbackCount
+        let totalCount = activeHive?.total_devices ?? fallbackCount
 
         HiveCard {
             HStack(alignment: .center, spacing: 10) {
