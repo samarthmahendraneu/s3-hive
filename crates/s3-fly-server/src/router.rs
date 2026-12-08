@@ -1128,7 +1128,7 @@ fn decode_aws_chunked_stream(body: &[u8]) -> s3_fly_core::Result<Vec<u8>> {
             // Optional trailers (e.g. checksum) up to the blank line are ignored.
             break;
         }
-        if pos + size + 2 > body.len() {
+        if size > body.len().saturating_sub(pos).saturating_sub(2) {
             return Err(malformed("chunk extends past end of body"));
         }
         out.extend_from_slice(&body[pos..pos + size]);
@@ -1211,6 +1211,7 @@ mod aws_chunked_tests {
     #[test]
     fn rejects_malformed_streams() {
         assert!(decode_aws_chunked_stream(b"zz\r\nabc\r\n0\r\n\r\n").is_err());
+        assert!(decode_aws_chunked_stream(b"ffffffffffffffff;chunk-signature=00\r\nabc\r\n").is_err());
         assert!(decode_aws_chunked_stream(b"5\r\nabc").is_err());
         assert!(decode_aws_chunked_stream(b"3\r\nabcXX0\r\n\r\n").is_err());
         assert!(decode_aws_chunked_stream(b"3\r\nabc\r\n").is_err());
