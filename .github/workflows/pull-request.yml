@@ -35,3 +35,134 @@ jobs:
           -p s3-fly-swarm
           -p s3-fly-sim
           -p s3-fly-server
+
+  mobile-ffi-tests:
+    name: Mobile FFI & Platform Sanity
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test Android and iOS Rust FFI crates
+        run: cargo test --locked -p s3-fly-android -p s3-fly-ios
+
+  cr-guard:
+    name: CR Hygiene, Secret Scan & Summary
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate workflow YAML files
+        run: |
+          python3 -c "import yaml, glob; [yaml.safe_load(open(f)) for f in sorted(glob.glob('.github/workflows/*.yml'))]; print('All workflow YAML files valid')"
+
+      - name: Scan PR diff for secrets, keystores, and private keys
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$BASE_SHA" ] && [ -n "$HEAD_SHA" ]; then
+            CHANGED_FILES=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+            DIFF_CMD=(git diff -U0 "$BASE_SHA" "$HEAD_SHA")
+          else
+            CHANGED_FILES=$(git diff --name-only HEAD~1 HEAD || true)
+            DIFF_CMD=(git diff -U0 HEAD~1 HEAD)
+          fi
+
+          if echo "$CHANGED_FILES" | grep -E -i '(^|/)(keystore\.properties|\.env(\..*)?)$|\.(jks|keystore|p12|mobileprovision)$'; then
+            echo "Forbidden secret or keystore file found in PR changes." >&2
+            exit 1
+          fi
+
+          if "${DIFF_CMD[@]}" -- ':!*.png' ':!*.jpg' ':!*.jpeg' ':!*.gif' ':!*.svg' ':!*.pdf' \
+            | grep -E '^\+.*-----BEGIN ((RSA|EC|DSA|OPENSSH|ENCRYPTED) )?PRIVATE KEY-----'; then
+            echo "Private key material detected in added diff lines." >&2
+            exit 1
+          fi
+          echo "Secret scan passed."
+
+      - name: Check PR title and description hygiene
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os, re, sys
+
+          title = (os.environ.get("PR_TITLE") or "").strip()
+          body = os.environ.get("PR_BODY") or ""
+          # Strip HTML comments and markdown headings to verify real summary content
+          stripped = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+          lines = [ln.strip() for ln in stripped.splitlines() if ln.strip() and not ln.strip().startswith("#") and not ln.strip().startswith("- [")]
+          if len(title) < 5:
+              print("PR title must be at least 5 characters.", file=sys.stderr)
+              sys.exit(1)
+          if not "".join(lines).strip():
+              print("Please fill in the Summary or Verification section in the PR description.", file=sys.stderr)
+              sys.exit(1)
+          print(f"PR hygiene OK: '{title}'")
+          PY
+
+      - name: Post or update sticky CR summary comment
+        if: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          CHANGED=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+          FILE_COUNT=$(printf '%s\n' "$CHANGED" | sed '/^$/d' | wc -l | tr -d ' ')
+          SHORTSTAT=$(git diff --shortstat "$BASE_SHA" "$HEAD_SHA" | xargs)
+          AREAS=""
+          echo "$CHANGED" | grep -q '^crates/s3-fly-storage/' && AREAS="${AREAS}- Storage / Metadata\n"
+          echo "$CHANGED" | grep -q '^crates/s3-fly-swarm/' && AREAS="${AREAS}- Swarm / P2P / Gossip\n"
+          echo "$CHANGED" | grep -q '^crates/s3-fly-server/' && AREAS="${AREAS}- S3 HTTP API / Web UI\n"
+          echo "$CHANGED" | grep -q '^crates/s3-fly-desktop/' && AREAS="${AREAS}- Desktop GPUI App\n"
+          echo "$CHANGED" | grep -qE '^(android/|crates/s3-fly-android/)' && AREAS="${AREAS}- Android App / JNI\n"
+          echo "$CHANGED" | grep -qE '^(ios/|crates/s3-fly-ios/)' && AREAS="${AREAS}- iOS App / XCFramework\n"
+          echo "$CHANGED" | grep -q '^\.github/' && AREAS="${AREAS}- CI / CR Automation\n"
+          if [ -z "$AREAS" ]; then
+            AREAS="- Docs / Misc\n"
+          fi
+
+          cat > cr-comment.md <<EOF
+          <!-- s3-hive-cr-summary -->
+          ### Automated CR Summary
+
+          - **Files changed:** ${FILE_COUNT} (${SHORTSTAT:-no diff})
+          - **Secret & keystore scan:** Passed
+          - **Workflow YAML & PR hygiene:** Passed
+
+          **Touched Areas**
+          $(printf '%b' "$AREAS")
+          _Required checks before merge: \`Rust unit and HTTP integration tests\`, \`Mobile FFI & Platform Sanity\`, and \`CR Hygiene, Secret Scan & Summary\`._
+          EOF
+
+          EXISTING_ID=$(gh api "repos/${{ github.repository }}/issues/${PR_NUMBER}/comments" \
+            --jq '.[] | select(.body | contains("<!-- s3-hive-cr-summary -->")) | .id' | head -n 1 || true)
+          if [ -n "$EXISTING_ID" ]; then
+            gh api --method PATCH "repos/${{ github.repository }}/issues/comments/${EXISTING_ID}" \
+              -F body=@cr-comment.md >/dev/null
+          else
+            gh pr comment "$PR_NUMBER" --repo "${{ github.repository }}" --body-file cr-comment.md >/dev/null
+          fi
