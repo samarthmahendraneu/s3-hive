@@ -274,6 +274,20 @@ Inspired by FoundationDB's deterministic simulation testing, `crates/s3-fly-sim`
 
 Run the seeded simulation with `cargo run --locked -p s3-fly-sim -- --seed 42`. For interactive experiments, explore the live **Interactive Erasure-Coding & Availability Simulator**, **Constrained Cortex Optimizer**, **Immutable WORM Snapshots**, **Shamir `(t, n)` Vault Recovery**, **Proof of Retrievability Auditor**, and **Dynamic Storage Roles (`Anchor` / `Mobile` / `Dormant` / `CloudWitness` / `EdgeCache` / `ClientOnly`)** inside the **Lab & SLA** tab in both the Web UI and native GPUI desktop app.
 
+#### Reproduce seed 42 as JSON
+
+Export the deterministic seed-42 report:
+
+```bash
+cargo run --locked -p s3-fly-sim -- --seed 42 --json-out seed42-report.json
+```
+
+In `seed42-report.json`, check the top-level `seed` (`42`) and `simulated_days` (`15.0` — 1,440 fifteen-minute ticks). The `results` array holds the three architecture entries (`mesh_hold_replication`, `static_reed_solomon`, `s3_hive_adaptive_v3`); each entry carries its `label` plus metrics such as `data_loss_probability`, `read_availability_percent`, `repair_bandwidth_gb`, `storage_amplification`, `p99_latency_ms`, `energy_consumption_wh_day`, and `metadata_correctness_violations`. With `jq` available, summarize the report with:
+
+```bash
+jq '{seed, simulated_days, results: [.results[] | {architecture, read_availability_percent, repair_bandwidth_gb, storage_amplification, p99_latency_ms}]}' seed42-report.json
+```
+
 ---
 
 ## Workspace Architecture (10 Pure-Rust Crates + Native iOS, Android, Linux, Windows & macOS Apps)

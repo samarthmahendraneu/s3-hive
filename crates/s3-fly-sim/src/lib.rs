@@ -63,7 +63,7 @@ impl Default for SimulationConfig {
 
 impl SimulationConfig {
     /// Full-scale laboratory preset: 100 phones, 100 laptops, 20 NAS anchors, 4 cloud witnesses
-    /// over 30 simulated days (2880 x 15-min ticks).
+    /// over 15 simulated days (1440 x 15-min ticks).
     pub fn full_scale(seed: u64) -> Self {
         Self {
             seed,
