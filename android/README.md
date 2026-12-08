@@ -20,7 +20,20 @@ By default, builds without a release keystore fall back to a temporary debug key
    - `ANDROID_KEYSTORE_PASSWORD`
    - `ANDROID_KEY_ALIAS`
    - `ANDROID_KEY_PASSWORD`
-3. Every future workflow run automatically increments `versionCode` using `GITHUB_RUN_NUMBER` and signs with your permanent key.
+3. Every future workflow run automatically increments `versionCode` (see below) and signs with your permanent key.
+
+## APK version codes
+
+CI (`.github/workflows/android-build.yml`, used both standalone and by the Release Binaries workflow) sets `ANDROID_VERSION_CODE` to seconds since 2024-01-01 UTC, so codes increase across both distribution paths instead of resetting with each caller workflow's run number. Values are far above previously published run-number codes (max 12) and stay below Android's `versionCode` limit (2,100,000,000) until the 2090s. Local builds without `ANDROID_VERSION_CODE` default to `versionCode` 1.
+
+To verify a built APK's version code with the Android SDK build-tools `aapt`:
+
+```bash
+aapt dump badging S3Hive-Android-0.1.0.apk | grep '^package:'
+# package: name='com.s3hive.app' versionCode='<code>' versionName='0.1.0' ...
+```
+
+The workflow also logs this line after building each APK.
 
 ## Building Locally
 

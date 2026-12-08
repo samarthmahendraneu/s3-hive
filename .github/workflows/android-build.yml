@@ -53,6 +53,19 @@ jobs:
           chmod +x android/scripts/build_android_jni.sh
           ./android/scripts/build_android_jni.sh
 
+      - name: Compute monotonic Android version code
+        run: |
+          # Seconds since 2024-01-01 UTC. This reusable workflow serves both the
+          # standalone Android build and the Release Binaries workflow, and
+          # GITHUB_RUN_NUMBER is numbered per caller workflow, so run numbers
+          # can go backwards between paths. Wall-clock seconds increase across
+          # both paths, stay far above previously published run-number codes
+          # (max 12), and fit Android's versionCode limit (2,100,000,000) until
+          # the 2090s.
+          version_code=$(( $(date +%s) - 1704067200 ))
+          echo "ANDROID_VERSION_CODE=${version_code}" >> "${GITHUB_ENV}"
+          echo "APK versionCode (ANDROID_VERSION_CODE): ${version_code}"
+
       - name: Setup Gradle 8.7
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -86,6 +99,17 @@ jobs:
           mkdir -p ../dist/android
           cp app/build/outputs/apk/release/app-release.apk ../dist/android/S3Hive-Android-0.1.0.apk
           ls -lh ../dist/android/S3Hive-Android-0.1.0.apk
+
+      - name: Show built APK version code
+        run: |
+          # Best-effort: log the packaged versionCode so standalone and
+          # release builds can be compared in the workflow log.
+          for aapt in "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}/build-tools"/*/aapt; do
+            if [ -x "${aapt}" ]; then
+              "${aapt}" dump badging dist/android/S3Hive-Android-0.1.0.apk | grep '^package:' || true
+              break
+            fi
+          done
 
       - name: Cleanup temporary keystore file
         if: always()
