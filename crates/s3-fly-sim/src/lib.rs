@@ -40,7 +40,8 @@ pub struct SimulationConfig {
     pub num_laptops: usize,
     pub num_nas_anchors: usize,
     pub num_cloud_witnesses: usize,
-    /// Simulated duration in discrete ticks (each tick = 15 minutes; 2880 ticks = 30 days).
+    /// Simulated duration in discrete ticks (each tick = 15 minutes; the
+    /// full-scale preset uses 1440 ticks = 15 days).
     pub ticks: usize,
     pub objects_in_workload: usize,
     pub read_ops_per_tick: usize,
