@@ -11,8 +11,8 @@ use axum::{Json, Router};
 use chrono::Utc;
 use percent_encoding::percent_decode_str;
 use s3_fly_core::crypto::{
-    blake3_hex, generate_presigned_url, generate_presigned_url_with_params, sha256_hex,
-    verify_presigned_query, verify_sigv4_header,
+    blake3_hex, canonical_s3_query, generate_presigned_url, generate_presigned_url_with_params,
+    sha256_hex, verify_presigned_query, verify_sigv4_header,
 };
 use s3_fly_core::{
     DeviceClass, DeviceProfile, EncryptionConfig, S3FlyError, StorageVisibility, VersioningState,
@@ -395,11 +395,11 @@ fn check_immune_and_presign(
                 }
                 actual_sha.as_str()
             };
-            let canonical_query = uri.query().unwrap_or("");
+            let canonical_query = canonical_s3_query(query);
             if let Err(e) = verify_sigv4_header(
                 method.as_str(),
                 uri.path(),
-                canonical_query,
+                &canonical_query,
                 &hdr_map,
                 payload_hash,
                 auth_hdr,
@@ -628,6 +628,13 @@ async fn s3_bucket_dispatch(
                 Err(e) => s3_err_response(e, &resource),
             },
             _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
+        };
+    }
+
+    if query.contains_key("location") && method == Method::GET {
+        return match state.hive.get_bucket(&bucket) {
+            Ok(cfg) => xml_ok(xml::bucket_location_xml(&cfg.region)),
+            Err(e) => s3_err_response(e, &resource),
         };
     }
 
@@ -2593,6 +2600,7 @@ async fn fly_get_object(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((bucket, key)): Path<(String, String)>,
+    uri: Uri,
     Query(q): Query<PassQuery>,
 ) -> Response {
     let viewer = match resolve_ui_viewer(&state, &headers, q.pass.as_deref()) {
@@ -2600,16 +2608,76 @@ async fn fly_get_object(
         Err(resp) => return resp,
     };
     let clean_key = key.trim_start_matches('/');
+    let query = parse_query_map(&uri);
+
+    if let Some(range_hdr) = headers.get("range").and_then(|v| v.to_str().ok()) {
+        let head_meta = match state.hive.head_object(&bucket, clean_key, None) {
+            Ok(m) => m,
+            Err(e) => return s3_err_response(e, "/_fly/objects"),
+        };
+        let (start, end) = match parse_byte_range(range_hdr, head_meta.size as usize) {
+            Ok(r) => r,
+            Err(e) => return s3_err_response(e, "/_fly/objects"),
+        };
+        return match state
+            .hive
+            .get_object_range_for_viewer(
+                &bucket,
+                clean_key,
+                None,
+                start as u64,
+                end as u64,
+                &viewer,
+            )
+            .await
+        {
+            Ok((meta, slice, stripes_decoded)) => {
+                let mut resp_headers = build_object_headers(&meta);
+                insert_header(
+                    &mut resp_headers,
+                    "content-range",
+                    &format!("bytes {start}-{end}/{}", meta.size),
+                );
+                insert_header(&mut resp_headers, "content-length", &slice.len().to_string());
+                insert_header(
+                    &mut resp_headers,
+                    "x-hive-stripes-decoded",
+                    &stripes_decoded.to_string(),
+                );
+                if let Some(disp) = query.get("response-content-disposition") {
+                    insert_header(&mut resp_headers, "content-disposition", disp);
+                } else if query.contains_key("download") {
+                    let fname = clean_key.rsplit('/').next().unwrap_or(clean_key).replace('"', "");
+                    insert_header(
+                        &mut resp_headers,
+                        "content-disposition",
+                        &format!("attachment; filename=\"{fname}\""),
+                    );
+                }
+                (StatusCode::PARTIAL_CONTENT, resp_headers, slice).into_response()
+            }
+            Err(e) => s3_err_response(e, "/_fly/objects"),
+        };
+    }
+
     match state
         .hive
         .get_object_for_viewer(&bucket, clean_key, None, &viewer)
         .await
     {
         Ok((meta, data)) => {
-            let mut resp_headers = HeaderMap::new();
-            insert_header(&mut resp_headers, "content-type", &meta.content_type);
-            insert_header(&mut resp_headers, "etag", &meta.etag);
-            insert_header(&mut resp_headers, "x-amz-version-id", &meta.version_id);
+            let mut resp_headers = build_object_headers(&meta);
+            insert_header(&mut resp_headers, "content-length", &data.len().to_string());
+            if let Some(disp) = query.get("response-content-disposition") {
+                insert_header(&mut resp_headers, "content-disposition", disp);
+            } else if query.contains_key("download") {
+                let fname = clean_key.rsplit('/').next().unwrap_or(clean_key).replace('"', "");
+                insert_header(
+                    &mut resp_headers,
+                    "content-disposition",
+                    &format!("attachment; filename=\"{fname}\""),
+                );
+            }
             (StatusCode::OK, resp_headers, data).into_response()
         }
         Err(e) => s3_err_response(e, "/_fly/objects"),

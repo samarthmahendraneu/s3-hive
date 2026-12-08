@@ -9,6 +9,7 @@ struct SharingView: View {
     @State private var showLinkQRScanner = false
     @State private var showAdvancedJoin = false
     @State private var showCreateCircle = false
+    @State private var expandedQRGroupID: String? = nil
 
     @State private var inviteLink: String = ""
     @State private var groupName: String = ""
@@ -102,9 +103,9 @@ struct SharingView: View {
         .sheet(isPresented: $showLinkQRScanner) {
             QRScannerSheet(
                 title: "Link to Mac / iPad",
-                subtitle: "Point at your Mac's Pairing QR to unify your Private Lockbox"
+                subtitle: "Point at your Mac's Pairing QR or Circle QR"
             ) { scanned in
-                Task { await engine.linkUserIdentity(uriOrPhrase: scanned) }
+                Task { await engine.handleScannedOrDeepLink(scanned) }
             }
         }
         .onAppear {
@@ -250,6 +251,20 @@ struct SharingView: View {
                 }
 
                 if let uri = grp.magnet_uri, !uri.isEmpty {
+                    let qrPayload = (grp.qr_uri?.isEmpty == false) ? (grp.qr_uri ?? uri) : uri
+                    let qrExpanded = expandedQRGroupID == grp.id
+                    HiveButton {
+                        expandedQRGroupID = qrExpanded ? nil : grp.id
+                    } label: {
+                        Label(qrExpanded ? "Hide QR" : "QR", systemImage: "qrcode")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
+                            .background(palette.surfaceWell)
+                            .clipShape(Capsule())
+                    }
+
                     ShareLink(item: uri) {
                         Label("Share Invite", systemImage: "square.and.arrow.up")
                             .font(.caption.weight(.semibold))
@@ -264,6 +279,7 @@ struct SharingView: View {
 
                     HiveButton {
                         UIPasteboard.general.string = uri
+                        engine.statusBanner = "Copied invite link for '\(grp.name)'"
                     } label: {
                         Label("Copy", systemImage: "doc.on.doc")
                             .font(.caption.weight(.semibold))
@@ -275,6 +291,18 @@ struct SharingView: View {
                             .overlay(Capsule().stroke(palette.rimSubtle, lineWidth: 1))
                     }
                 }
+            }
+
+            if expandedQRGroupID == grp.id, let uri = grp.magnet_uri, !uri.isEmpty {
+                let qrPayload = (grp.qr_uri?.isEmpty == false) ? (grp.qr_uri ?? uri) : uri
+                VStack(spacing: 8) {
+                    QRCodeImageView(payload: qrPayload, size: 184)
+                    Text("Scan on another iPhone or Android to join '\(grp.name)'")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 4)
             }
         }
     }
@@ -303,7 +331,7 @@ struct SharingView: View {
 
             DisclosureGroup(tech ? "Paste invite link or join by passphrase" : "Have an invite link?", isExpanded: $showAdvancedJoin) {
                 VStack(alignment: .leading, spacing: 10) {
-                    TextField(tech ? "s3fly://join?..." : "Paste invite link", text: $inviteLink)
+                    TextField("Paste s3fly://join?... or identity link", text: $inviteLink)
                         .textFieldStyle(.roundedBorder)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()

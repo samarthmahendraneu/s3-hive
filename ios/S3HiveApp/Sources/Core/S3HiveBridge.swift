@@ -46,6 +46,7 @@ final class HiveEngine: ObservableObject {
     @Published var isSyncing: Bool = false
     @Published var statusBanner: String = "Starting S3-Hive..."
     @Published var errorBanner: String?
+    private var pendingDeepLink: String?
 
     // Paired Mac/NAS Endpoint (optional in Embedded Rust mode, primary in Companion LAN mode)
     @Published var remoteMacEndpoint: String {
@@ -165,6 +166,10 @@ final class HiveEngine: ObservableObject {
             self.statusBanner = "Embedded Pure-Rust S3-Hive Engine Active"
             syncMobilePowerToEngine(appActive: true)
             await refreshAll()
+            if let queued = pendingDeepLink {
+                pendingDeepLink = nil
+                await handleScannedOrDeepLink(queued)
+            }
             return
         }
         #endif
@@ -174,6 +179,10 @@ final class HiveEngine: ObservableObject {
         self.isBooted = true
         self.statusBanner = "Companion LAN Mode (connect to Mac/NAS or build S3HiveCore.xcframework)"
         await refreshAll()
+        if let queued = pendingDeepLink {
+            pendingDeepLink = nil
+            await handleScannedOrDeepLink(queued)
+        }
     }
 
     func handleForegroundChange(isActive: Bool) {
@@ -646,13 +655,21 @@ final class HiveEngine: ObservableObject {
     func handleScannedOrDeepLink(_ raw: String) async {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        let normalized = trimmed.hasPrefix("s3hive://")
+            ? "s3fly://" + String(trimmed.dropFirst("s3hive://".count))
+            : trimmed
+        if !isBooted {
+            pendingDeepLink = normalized
+            statusBanner = "Opening S3-Hive link once engine finishes starting..."
+            return
+        }
         onboardingComplete = true
-        if trimmed.hasPrefix("s3fly://identity?") {
-            await linkUserIdentity(uriOrPhrase: trimmed)
-        } else if trimmed.hasPrefix("s3fly://join?") || trimmed.hasPrefix("magnet:?") {
-            await joinByInviteLink(trimmed)
+        if normalized.hasPrefix("s3fly://identity?") {
+            await linkUserIdentity(uriOrPhrase: normalized)
+        } else if normalized.hasPrefix("s3fly://join?") || normalized.hasPrefix("magnet:?") {
+            await joinByInviteLink(normalized)
         } else {
-            await linkUserIdentity(uriOrPhrase: trimmed)
+            await linkUserIdentity(uriOrPhrase: normalized)
         }
     }
 
