@@ -40,7 +40,11 @@ android {
         applicationId = "com.s3hive.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1).coerceAtLeast(1)
+        // CI sets ANDROID_VERSION_CODE to seconds since 2024-01-01 UTC (see
+        // android-build.yml): monotonic across standalone and release builds,
+        // and far above previously published workflow run numbers (max 12).
+        // Local builds without the env var default to 1.
+        versionCode = (System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull() ?: 1).coerceAtLeast(1)
         versionName = "0.1.0"
 
         ndk {
