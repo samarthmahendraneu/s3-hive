@@ -234,8 +234,24 @@ aws --endpoint-url http://127.0.0.1:9101 s3 mb s3://dna-backups
 restic -r s3:http://127.0.0.1:9101/dna-backups init
 restic -r s3:http://127.0.0.1:9101/dna-backups backup ~/Documents
 
-# Rclone mount or sync
-rclone lsd :s3,provider=Other,endpoint=http://127.0.0.1:9101,access_key_id=s3hive-demo-access-key,secret_access_key=s3hive-demo-secret-key:
+# Rclone round trip (verified with rclone v1.76.0 against the Docker demo)
+# Configure a named remote once (the endpoint's `http://` colon breaks the
+# on-the-fly `:s3,...:` string form):
+rclone config create s3hive s3 \
+  provider=Other \
+  endpoint=http://127.0.0.1:9101 \
+  access_key_id=s3hive-demo-access-key \
+  secret_access_key=s3hive-demo-secret-key \
+  region=us-east-1
+
+printf 'Hello from rclone + S3-Hive round trip!\n' > /tmp/hello.txt
+rclone mkdir s3hive:rclone-demo
+rclone copyto /tmp/hello.txt s3hive:rclone-demo/hello.txt
+rclone copyto s3hive:rclone-demo/hello.txt /tmp/hello-download.txt
+cmp /tmp/hello.txt /tmp/hello-download.txt && echo "rclone round trip OK"
+
+# Then sync or mount with the same remote, e.g. `rclone sync ./folder s3hive:rclone-demo`
+rclone lsd s3hive:
 ```
 
 ### 4. Attach an Encrypted S3 Cloud Witness & Local Folder Sync
