@@ -717,6 +717,15 @@ async fn s3_object_dispatch(
     let resource = format!("/{bucket}/{key}");
     let version_id = query.get("versionId").map(String::as_str);
 
+    // Decode AWS streaming SigV4 (`aws-chunked`) bodies (e.g. Restic/minio-go
+    // uploads) after authentication, which already accepts STREAMING-*
+    // payload hashes. Without this the framing bytes would be stored as
+    // object data.
+    let body = match decode_aws_chunked_body(&body, &headers) {
+        Ok(decoded) => decoded,
+        Err(e) => return s3_err_response(e, &resource),
+    };
+
     // Object Tagging sub-resource
     if query.contains_key("tagging") {
         return match method {
@@ -1073,6 +1082,65 @@ fn insert_header(map: &mut HeaderMap, name: &str, value: &str) {
     }
 }
 
+/// Return `body` unchanged unless the request uses AWS streaming SigV4
+/// chunked encoding (`Content-Encoding: aws-chunked` and/or an
+/// `x-amz-content-sha256: STREAMING-...` value), in which case strip the
+/// `<hex size>;chunk-signature=...` framing. Per-chunk signatures are not
+/// re-verified here: the SigV4 check has already accepted the streaming
+/// payload declaration.
+fn decode_aws_chunked_body(body: &[u8], headers: &HeaderMap) -> s3_fly_core::Result<Bytes> {
+    let is_aws_chunked = headers
+        .get("content-encoding")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.to_ascii_lowercase().contains("aws-chunked"));
+    let is_streaming_sha = headers
+        .get("x-amz-content-sha256")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("STREAMING-"));
+    if !is_aws_chunked && !is_streaming_sha {
+        return Ok(Bytes::copy_from_slice(body));
+    }
+    Ok(Bytes::from(decode_aws_chunked_stream(body)?))
+}
+
+/// Decode one AWS streaming SigV4 chunked stream:
+/// `<hex size>[;chunk-signature=...]\r\n<bytes>\r\n...0;chunk-signature=...\r\n[trailers]\r\n`.
+fn decode_aws_chunked_stream(body: &[u8]) -> s3_fly_core::Result<Vec<u8>> {
+    let malformed =
+        |detail: &str| S3FlyError::InvalidArgument(format!("malformed aws-chunked body: {detail}"));
+    let mut out = Vec::with_capacity(body.len());
+    let mut pos = 0usize;
+    loop {
+        let Some(rel_end) = body[pos..]
+            .windows(2)
+            .position(|w| w == b"\r\n")
+            .map(|i| pos + i)
+        else {
+            return Err(malformed("missing chunk-size line"));
+        };
+        let header_line = std::str::from_utf8(&body[pos..rel_end])
+            .map_err(|_| malformed("chunk-size line is not UTF-8"))?;
+        let size_str = header_line.split(';').next().unwrap_or("").trim();
+        let size =
+            usize::from_str_radix(size_str, 16).map_err(|_| malformed("invalid chunk size"))?;
+        pos = rel_end + 2;
+        if size == 0 {
+            // Optional trailers (e.g. checksum) up to the blank line are ignored.
+            break;
+        }
+        if pos + size + 2 > body.len() {
+            return Err(malformed("chunk extends past end of body"));
+        }
+        out.extend_from_slice(&body[pos..pos + size]);
+        pos += size;
+        if &body[pos..pos + 2] != b"\r\n" {
+            return Err(malformed("missing CRLF after chunk data"));
+        }
+        pos += 2;
+    }
+    Ok(out)
+}
+
 fn parse_byte_range(header: &str, total_len: usize) -> s3_fly_core::Result<(usize, usize)> {
     if total_len == 0 {
         return Err(S3FlyError::InvalidRange("empty object".into()));
@@ -1111,6 +1179,73 @@ fn parse_byte_range(header: &str, total_len: usize) -> s3_fly_core::Result<(usiz
         return Err(S3FlyError::InvalidRange(header.into()));
     }
     Ok((start, end))
+}
+
+#[cfg(test)]
+mod aws_chunked_tests {
+    use super::*;
+
+    fn framed(chunks: &[&str]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for chunk in chunks {
+            out.extend_from_slice(format!("{:x};chunk-signature=00\r\n", chunk.len()).as_bytes());
+            out.extend_from_slice(chunk.as_bytes());
+            out.extend_from_slice(b"\r\n");
+        }
+        out.extend_from_slice(b"0;chunk-signature=00\r\nx-amz-checksum-crc32=AAAAAA==\r\n\r\n");
+        out
+    }
+
+    #[test]
+    fn decodes_multi_chunk_stream_with_signatures_and_trailer() {
+        let decoded =
+            decode_aws_chunked_stream(&framed(&["Hello ", "aws-chunked", " world!"])).unwrap();
+        assert_eq!(decoded, b"Hello aws-chunked world!");
+    }
+
+    #[test]
+    fn empty_stream_decodes_to_empty() {
+        assert_eq!(decode_aws_chunked_stream(&framed(&[])).unwrap(), b"");
+    }
+
+    #[test]
+    fn rejects_malformed_streams() {
+        assert!(decode_aws_chunked_stream(b"zz\r\nabc\r\n0\r\n\r\n").is_err());
+        assert!(decode_aws_chunked_stream(b"5\r\nabc").is_err());
+        assert!(decode_aws_chunked_stream(b"3\r\nabcXX0\r\n\r\n").is_err());
+        assert!(decode_aws_chunked_stream(b"3\r\nabc\r\n").is_err());
+    }
+
+    #[test]
+    fn body_passes_through_without_streaming_headers() {
+        let literal = b"3;chunk-signature=00\r\nabc\r\n0;chunk-signature=00\r\n\r\n";
+        let plain = HeaderMap::new();
+        assert_eq!(
+            decode_aws_chunked_body(literal, &plain).unwrap().as_ref(),
+            literal.as_slice()
+        );
+
+        let mut encoding = HeaderMap::new();
+        encoding.insert("content-encoding", HeaderValue::from_static("aws-chunked"));
+        assert_eq!(
+            decode_aws_chunked_body(literal, &encoding)
+                .unwrap()
+                .as_ref(),
+            b"abc".as_slice()
+        );
+
+        let mut streaming = HeaderMap::new();
+        streaming.insert(
+            "x-amz-content-sha256",
+            HeaderValue::from_static("STREAMING-AWS4-HMAC-SHA256-PAYLOAD"),
+        );
+        assert_eq!(
+            decode_aws_chunked_body(literal, &streaming)
+                .unwrap()
+                .as_ref(),
+            b"abc".as_slice()
+        );
+    }
 }
 
 // =============================================================================

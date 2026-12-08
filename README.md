@@ -229,10 +229,16 @@ aws --endpoint-url http://127.0.0.1:9101 s3 mb s3://family-cloud
 printf 'Hello from S3-Hive\n' | aws --endpoint-url http://127.0.0.1:9101 s3 cp - s3://family-cloud/hello.txt
 aws --endpoint-url http://127.0.0.1:9101 s3 cp s3://family-cloud/hello.txt -
 
-# Restic encrypted snapshots directly into S3-Hive
-aws --endpoint-url http://127.0.0.1:9101 s3 mb s3://dna-backups
-restic -r s3:http://127.0.0.1:9101/dna-backups init
-restic -r s3:http://127.0.0.1:9101/dna-backups backup ~/Documents
+# Restic encrypted backup + restore round trip (verified with restic 0.20.0)
+export AWS_REGION=us-east-1
+export RESTIC_PASSWORD="s3-hive-demo-restic-password"
+mkdir -p /tmp/restic-demo-src
+printf 'Hello from Restic + S3-Hive restore!\n' > /tmp/restic-demo-src/hello.txt
+restic -r s3:http://127.0.0.1:9101/restic-demo init
+restic -r s3:http://127.0.0.1:9101/restic-demo backup /tmp/restic-demo-src
+mkdir -p /tmp/restic-demo-restore
+restic -r s3:http://127.0.0.1:9101/restic-demo restore latest --target /tmp/restic-demo-restore
+cmp /tmp/restic-demo-src/hello.txt /tmp/restic-demo-restore/tmp/restic-demo-src/hello.txt && echo "restic round trip OK"
 
 # Rclone mount or sync
 rclone lsd :s3,provider=Other,endpoint=http://127.0.0.1:9101,access_key_id=s3hive-demo-access-key,secret_access_key=s3hive-demo-secret-key:
