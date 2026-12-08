@@ -11,7 +11,7 @@
 [![S3 Compatibility Suite](https://github.com/samarthmahendraneu/s3-hive/actions/workflows/s3-compat.yml/badge.svg)](https://github.com/samarthmahendraneu/s3-hive/actions/workflows/s3-compat.yml)
 [![Rust core](https://img.shields.io/badge/Core-Rust-D2FF00?style=flat-square&labelColor=1E231A&logo=rust)](Cargo.toml)
 [![MIT license](https://img.shields.io/badge/License-MIT-DCE0D5?style=flat-square&labelColor=1E231A)](LICENSE)
-[![Book](https://img.shields.io/badge/Engineering_Book-216_Page_PDF-DCE0D5?style=flat-square&labelColor=1E231A)](docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf)
+[![Technical Reference](https://img.shields.io/badge/Technical_Reference-AI_Assisted_PDF-DCE0D5?style=flat-square&labelColor=1E231A)](docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf)
 
 [1-Command Install](#1-command-install) · [Download Installers](#download-native-apps) · [How It Compares](#how-s3-hive-compares) · [Benchmarks & Chaos](#reproducible-benchmarks--fault-injection) · [Ecosystem Recipes](docs/recipes/README.md) · [Project Site](https://samarthmahendraneu.github.io/s3-hive/)
 
@@ -21,11 +21,13 @@
 
 ---
 
-**Development note & how correctness is verified.** I used AI coding tools throughout the project to accelerate implementation, and I made the high-level architecture decisions as a software engineer. S3-Hive is an early-stage project, so start with sample or backed-up data and inspect how every claim is verified in this repository:
-- **72+ automated Rust unit & HTTP integration tests** on every PR ([`pull-request.yml`](.github/workflows/pull-request.yml)), covering Reed–Solomon recovery, causal GC, key epochs, and SigV4 XML compliance.
+**Development, AI attribution & non-affiliation note.** Most of the source code, documentation, architecture diagrams, and the companion technical reference PDF in this repository were generated using AI coding tools under my high-level architectural direction and testing oversight. S3-Hive is an experimental early-stage MIT project, so start with sample or backed-up data and verify behavior against the automated checks below:
+- **78+ automated Rust unit & HTTP integration tests** on every PR ([`pull-request.yml`](.github/workflows/pull-request.yml)), covering Reed–Solomon recovery, causal GC, key epochs, and SigV4 XML compliance.
 - **External S3 client CI** ([`s3-compat.yml`](.github/workflows/s3-compat.yml)) running real `aws` CLI v2, `rclone`, and `restic` backup/restore suites plus degraded `RS(6,4)` reads with 4 of 10 nodes killed.
 - **One-command local benchmark & fault-injection suite** ([`scripts/bench_and_chaos.sh`](scripts/bench_and_chaos.sh)) that kills 4/10 peers, corrupts shards directly on disk, verifies BLAKE3 healing, and checks SHA-256 byte-for-byte.
 - **22-check live 5-container Docker chaos suite** ([`scripts/docker_e2e_test.py`](scripts/docker_e2e_test.py)) and a **FoundationDB-style 224-node deterministic simulator** ([`crates/s3-fly-sim`](crates/s3-fly-sim)).
+
+*Non-affiliation:* S3-Hive is an independent open-source project and is not affiliated with, endorsed by, or sponsored by Amazon Web Services, Apple, Cloudflare, Backblaze, Restic, Rclone, or any third-party project or trademark referenced for interoperability.
 
 ---
 
@@ -220,24 +222,24 @@ Ready-to-copy configs in [`docs/recipes/`](docs/recipes/README.md):
 
 ---
 
-## Read the Book (216-Page Engineering PDF)
+## Read the Technical Reference (216-Page AI-Assisted PDF)
 
 <table>
   <tr>
     <td width="270" align="center" valign="top">
       <a href="docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf">
-        <img src="docs/assets/editorial/book-study.jpg" alt="A honeybee resting on a machined hexagonal lattice" width="230" />
+        <img src="docs/diagrams/01-system-architecture.svg" alt="S3-Hive Technical Reference System Diagram" width="240" />
       </a>
       <br/><br/>
       <a href="docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf">
-        <b>Download Full 216-Page PDF (10.6 MB)</b>
+        <b>Download Full 216-Page PDF (10.35 MB)</b>
       </a>
       <br/>
-      <sub><i>US Trade Edition · 216 Pages · 15 Chapters + 4 Appendices · 20 Figures · Clickable Bookmarks</i></sub>
+      <sub><i>S3-Hive Contributors (AI-Assisted) · 216 Pages · 15 Chapters + 4 Appendices · 20 Figures · Clickable Bookmarks</i></sub>
     </td>
     <td valign="top">
-      <h3><i>Designing Bio-Distributed Object Storage: Inside S3-Hive</i></h3>
-      <p>A readable engineering book that pairs plain-English mental models with the real Rust structs, Galois Field math, wire diagrams, and simulator charts from the workspace.</p>
+      <h3><i>S3-Hive Technical Reference (AI-Assisted Draft)</i></h3>
+      <p>An AI-assisted open-source technical reference that pairs plain-English mental models with the real Rust structs, Galois Field math, wire diagrams, and simulator charts from the workspace.</p>
       <ul>
         <li><b>Part I: Foundations (Ch. 1 to 4).</b> Leaderless storage placement, Galois Field <code>GF(2^8)</code> and 4 MiB striped Reed–Solomon with O(1) range seeking, Poisson-Binomial correlated-failure math, crash-safe <code>fsync</code> disks, ACID <code>redb</code>, HLC CRDTs, and causally safe Orphan GC.</li>
         <li><b>Part II: Cryptography &amp; Swarms (Ch. 5 to 8).</b> Three privacy lanes, 16-word Argon2id vaults, sealed <code>0600</code> keystores, swarm invite groups and guest passes, forward-secret key epoch rotation, <code>iroh</code> QUIC v2 binary framing, and zero-knowledge S3 Cloud Witnesses.</li>
@@ -416,10 +418,10 @@ ios/                  # Native SwiftUI iPhone & iPad Xcode project (PhotosPicker
 
 ---
 
-## Specifications, Book & Tests
+## Specifications, Reference Guide & Tests
 
 - **Wire & Security Spec**: [`PROTOCOL.md`](PROTOCOL.md)
-- **Full Engineering Book**: [`docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf`](docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf) (216 pages)
+- **Technical Reference (AI-Assisted Draft)**: [`docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf`](docs/book/S3-Hive-Bio-Distributed-Object-Storage.pdf) (216 pages)
 - **Visual Assets**: [`docs/diagrams/`](docs/diagrams/) (8 editable `.excalidraw` scenes, 8 SVGs, 4 animated GIFs)
 - **Native iOS App**: [`ios/README.md`](ios/README.md) · **Native Android App**: [`android/README.md`](android/README.md)
 - **Test & Verification Suites**:
