@@ -37,17 +37,54 @@ The workflow also logs this line after building each APK.
 
 ## Building Locally
 
-1. Install Rust Android targets and `cargo-ndk`:
-   ```bash
-   rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
-   cargo install cargo-ndk
-   ```
-2. Compile the embedded Rust JNI libraries:
-   ```bash
-   ./android/scripts/build_android_jni.sh
-   ```
-3. Open `android/` in Android Studio or build an APK via Gradle:
-   ```bash
-   cd android && gradle assembleRelease
-   ```
-   Or download the ready-to-install `S3HiveApp-Android-APK` artifact built automatically by `.github/workflows/android-build.yml`.
+### Prerequisites
+
+Versions match `.github/workflows/android-build.yml` (the repo has no Gradle wrapper, so use a system Gradle 8.7 or Android Studio's bundled Gradle):
+
+| Tool | Version |
+|---|---|
+| JDK | 17 (e.g. Temurin) on `JAVA_HOME`/`PATH` |
+| Gradle | 8.7 |
+| Rust | stable, plus targets `aarch64-linux-android`, `armv7-linux-androideabi`, `x86_64-linux-android` |
+| `cargo-ndk` | 4.1.2 (`cargo install cargo-ndk --version 4.1.2 --locked`) |
+| Android SDK | platform `android-35` and build-tools `34.0.0` (AGP 8.5.2 default) |
+| Android NDK | a current side-by-side NDK (tested with 29.0.14206865) |
+
+Install the SDK packages with `sdkmanager "platforms;android-35" "build-tools;34.0.0" "ndk;29.0.14206865"` or via Android Studio's SDK Manager. Point the build at your SDK/NDK (CI derives `ANDROID_NDK_HOME` from the runner's `ANDROID_NDK_LATEST_HOME` the same way):
+
+```bash
+export ANDROID_HOME="$HOME/Android/Sdk"   # Windows: %LOCALAPPDATA%\Android\Sdk
+export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/29.0.14206865"
+```
+
+Gradle also accepts `sdk.dir=...` in `android/local.properties` (gitignored) instead of `ANDROID_HOME`.
+
+### 1. Kotlin-only compile check (no Rust/NDK needed)
+
+```bash
+cd android && gradle :app:compileDebugKotlin
+```
+
+This compiles the Kotlin/Compose sources against SDK platform 35 only. It is a fast sanity check — it does **not** produce an installable APK, because the native `libs3_fly_android.so` is built separately below.
+
+### 2. Build the embedded Rust JNI libraries
+
+From the repository root:
+
+```bash
+rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+cargo install cargo-ndk --version 4.1.2 --locked
+./android/scripts/build_android_jni.sh
+```
+
+This builds `s3-fly-android` in release mode for `arm64-v8a`, `armeabi-v7a`, and `x86_64` (set `ANDROID_TARGETS=arm64-v8a` to build one ABI) into `android/app/src/main/jniLibs/<abi>/` (gitignored).
+
+### 3. Assemble the debug APK
+
+```bash
+cd android && gradle :app:assembleDebug
+# APK: android/app/build/outputs/apk/debug/app-debug.apk (default debug signing)
+adb install -r app/build/outputs/apk/debug/app-debug.apk   # optional: device/emulator
+```
+
+Local builds default to `versionCode` 1 when `ANDROID_VERSION_CODE` is unset (see [APK version codes](#apk-version-codes)). Or download the ready-to-install `S3HiveApp-Android-APK` artifact built automatically by `.github/workflows/android-build.yml`.
