@@ -127,7 +127,8 @@ fn env_str(key: &str) -> Option<String> {
 ///
 /// Handles Windows drive-letter prefixes (`C:\...` or `C:/...`) so the drive
 /// letter stays with the local path instead of being split off as a bucket.
-/// Returns `None` when no bucket field is present.
+/// Returns `None` when no bucket field is present, or the path/bucket
+/// field is empty (a typo must not silently slugify to a default bucket).
 fn parse_sync_folder_spec(
     spec: &str,
 ) -> Option<(PathBuf, String, StorageVisibility, String)> {
@@ -142,6 +143,9 @@ fn parse_sync_folder_spec(
     };
     let parts: Vec<&str> = rest.split(':').map(str::trim).collect();
     if parts.len() < 2 {
+        return None;
+    }
+    if parts[0].is_empty() || parts[1].is_empty() {
         return None;
     }
     let local_path = PathBuf::from(format!("{drive_prefix}{}", parts[0]));
@@ -528,5 +532,16 @@ mod tests {
         assert!(parse_sync_folder_spec("only-a-path").is_none());
         assert!(parse_sync_folder_spec(r"C:\HiveDemo").is_none());
         assert!(parse_sync_folder_spec("").is_none());
+    }
+
+    #[test]
+    fn sync_folder_parser_rejects_empty_path_or_bucket() {
+        // Empty bucket must not silently slugify to the "hive-grp" default.
+        assert!(parse_sync_folder_spec(r"C:\HiveDemo:").is_none());
+        assert!(parse_sync_folder_spec("C:").is_none());
+        assert!(parse_sync_folder_spec("/data/:").is_none());
+        // Empty path likewise.
+        assert!(parse_sync_folder_spec(":demo-bucket").is_none());
+        assert!(parse_sync_folder_spec(":").is_none());
     }
 }
