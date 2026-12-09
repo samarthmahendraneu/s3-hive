@@ -1536,6 +1536,7 @@ impl S3FlyDesktopApp {
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(rgb(INK_PRIMARY))
                                     .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
                                         this.action_download_object(&b_dl, &k_dl, cx);
                                     }))
                                     .child("Download"),
@@ -1558,14 +1559,15 @@ impl S3FlyDesktopApp {
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(rgb(ACCENT_EMERALD))
                                     .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
                                         this.action_verify_object(&b_ver, &k_ver, cx);
                                     }))
                                     .child("Verify"),
                             );
                         }
 
-                        actions = actions
-                            .child(
+                        if self.active_scope == StorageVisibility::Common {
+                            actions = actions.child(
                                 div()
                                     .id(SharedString::from(format!("share-{idx}")))
                                     .cursor_pointer()
@@ -1580,25 +1582,39 @@ impl S3FlyDesktopApp {
                                     .whitespace_nowrap()
                                     .text_color(rgb(INK_SECONDARY))
                                     .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
                                         this.action_copy_presign(&b_share, &k_share, cx);
                                     }))
                                     .child("Share"),
-                            )
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("del-{idx}")))
-                                    .cursor_pointer()
-                                    .px_2()
-                                    .py(px(5.0))
-                                    .rounded(px(7.0))
-                                    .hover(|s| s.bg(rgba(TINT_RED_BG)).text_color(rgb(ACCENT_ROSE)))
-                                    .text_xs()
-                                    .text_color(rgb(INK_MUTED))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.action_delete_object(&b_del, &k_del, cx);
-                                    }))
-                                    .child("×"),
                             );
+                        }
+
+                        let pending_del = self
+                            .pending_delete
+                            .as_ref()
+                            .is_some_and(|(pb, pk)| pb == &b_del && pk == &k_del);
+                        actions = actions.child(
+                            div()
+                                .id(SharedString::from(format!("del-{idx}")))
+                                .cursor_pointer()
+                                .px_2()
+                                .py(px(5.0))
+                                .rounded(px(7.0))
+                                .bg(if pending_del {
+                                    rgba(TINT_RED_BG)
+                                } else {
+                                    rgba(0x00000000)
+                                })
+                                .hover(|s| s.bg(rgba(TINT_RED_BG)).text_color(rgb(ACCENT_ROSE)))
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(rgb(if pending_del { ACCENT_ROSE } else { INK_MUTED }))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    this.action_request_or_confirm_delete(&b_del, &k_del, cx);
+                                }))
+                                .child(if pending_del { "Confirm?" } else { "×" }),
+                        );
 
                         let mut row = div()
                             .id(SharedString::from(format!("file-row-{idx}")))
@@ -1823,25 +1839,27 @@ impl S3FlyDesktopApp {
                                     }))
                                     .child("↓ Download"),
                             )
-                            .child(
-                                div()
-                                    .id("prev-share")
-                                    .cursor_pointer()
-                                    .px_3()
-                                    .py(px(5.0))
-                                    .rounded(px(7.0))
-                                    .bg(rgba(GLASS_BTN_BG))
-                                    .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
-                                    .border_1()
-                                    .border_color(rgba(RIM_SUBTLE))
-                                    .text_xs()
-                                    .whitespace_nowrap()
-                                    .text_color(rgb(INK_SECONDARY))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.action_copy_presign(&b_psh, &k_psh, cx);
-                                    }))
-                                    .child("Copy Link"),
-                            ),
+                            .when(self.active_scope == StorageVisibility::Common, |d| {
+                                d.child(
+                                    div()
+                                        .id("prev-share")
+                                        .cursor_pointer()
+                                        .px_3()
+                                        .py(px(5.0))
+                                        .rounded(px(7.0))
+                                        .bg(rgba(GLASS_BTN_BG))
+                                        .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                                        .border_1()
+                                        .border_color(rgba(RIM_SUBTLE))
+                                        .text_xs()
+                                        .whitespace_nowrap()
+                                        .text_color(rgb(INK_SECONDARY))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.action_copy_presign(&b_psh, &k_psh, cx);
+                                        }))
+                                        .child("Copy Link"),
+                                )
+                            }),
                     ),
             );
         }
@@ -2463,7 +2481,11 @@ impl S3FlyDesktopApp {
                             "inp-grp-name",
                             ActiveInput::GroupName,
                             &self.input_group_name,
-                            "Hive Name (e.g. Family Cloud)",
+                            if is_create {
+                                "Hive Name (e.g. Family Cloud)"
+                            } else {
+                                "Hive Name OR paste s3fly://join?... link"
+                            },
                             false,
                             cx,
                         ))
@@ -2474,7 +2496,7 @@ impl S3FlyDesktopApp {
                             if is_create {
                                 "Shared Passcode (e.g. honey-2026)"
                             } else {
-                                "Shared Passcode (required)"
+                                "Shared Passcode (blank if pasting link)"
                             },
                             false,
                             cx,
@@ -2519,8 +2541,9 @@ impl S3FlyDesktopApp {
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(rgb(INK_ON_ACCENT))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                this.action_submit_group_form(cx);
-                                this.show_group_composer = false;
+                                if this.action_submit_group_form(cx) {
+                                    this.show_group_composer = false;
+                                }
                             }))
                             .child(if is_create {
                                 "Create Hive & Copy Invite"
@@ -2662,7 +2685,14 @@ impl S3FlyDesktopApp {
             let g = &ov.group;
             let gid_space = g.id.clone();
             let gid_sync = g.id.clone();
+            let gid_qr = g.id.clone();
             let magnet_copy = ov.magnet_uri.clone();
+            let qr_payload = if ov.qr_uri.is_empty() {
+                ov.magnet_uri.clone()
+            } else {
+                ov.qr_uri.clone()
+            };
+            let qr_open = self.expanded_group_qr_id.as_deref() == Some(g.id.as_str());
             let primary_bucket = g
                 .buckets
                 .first()
@@ -2861,10 +2891,7 @@ impl S3FlyDesktopApp {
                                         .whitespace_nowrap()
                                         .text_color(rgb(INK_PRIMARY))
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.selected_bucket = b_open.clone();
-                                            this.active_tab = NavTab::Buckets;
-                                            this.refresh();
-                                            cx.notify();
+                                            this.action_select_bucket(&b_open, "", cx);
                                         }))
                                         .child("Open Files"),
                                 )
@@ -2886,6 +2913,31 @@ impl S3FlyDesktopApp {
                                             this.action_sync_group(&gid_sync, cx);
                                         }))
                                         .child("Sync"),
+                                )
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("grp-qr-{gidx}")))
+                                        .cursor_pointer()
+                                        .px_3()
+                                        .py(px(6.0))
+                                        .rounded(px(8.0))
+                                        .bg(rgba(GLASS_BTN_BG))
+                                        .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                                        .border_1()
+                                        .border_color(rgba(RIM_SUBTLE))
+                                        .text_xs()
+                                        .whitespace_nowrap()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if this.expanded_group_qr_id.as_deref() == Some(gid_qr.as_str()) {
+                                                this.expanded_group_qr_id = None;
+                                            } else {
+                                                this.expanded_group_qr_id = Some(gid_qr.clone());
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .child(if qr_open { "Hide QR" } else { "Show QR" }),
                                 )
                                 .child(
                                     div()
@@ -3130,6 +3182,54 @@ impl S3FlyDesktopApp {
                                 ACCENT_HONEY
                             },
                         )),
+                );
+            }
+
+            if qr_open {
+                let qr_str = qr_payload.clone();
+                let gname_qr = g.name.clone();
+                card = card.child(
+                    div()
+                        .w_full()
+                        .p_4()
+                        .rounded(px(12.0))
+                        .bg(rgb(SURFACE_WELL))
+                        .border_1()
+                        .border_color(rgba(RIM_SUBTLE))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap_4()
+                        .child(render_qr_code(&qr_str, 188.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child(format!("Scan to join '{gname_qr}'")),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(INK_SECONDARY))
+                                        .child("Open S3-Hive on iPhone/Android -> Sharing -> Scan QR Code, or copy the invite URI for another computer."),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .truncate()
+                                        .text_xs()
+                                        .text_color(rgb(INK_MUTED))
+                                        .child(qr_str),
+                                ),
+                        ),
                 );
             }
 
@@ -4186,22 +4286,65 @@ impl S3FlyDesktopApp {
             );
         }
         if !self.v3_shamir_shares.is_empty() {
-            let summary = self
-                .v3_shamir_shares
-                .iter()
-                .map(|s| format!("#{} {}: {}..", s.index, s.holder_label, &s.data_hex[..16.min(s.data_hex.len())]))
-                .collect::<Vec<_>>()
-                .join("  |  ");
-            opt_panel = opt_panel.child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .rounded(px(8.0))
-                    .bg(rgb(SURFACE_WELL))
-                    .text_xs()
-                    .text_color(rgb(ACCENT_VIOLET))
-                    .child(format!("Shamir 2-of-3 Shares: {summary}")),
-            );
+            let mut shares_col = div()
+                .px_3()
+                .py_2()
+                .rounded(px(8.0))
+                .bg(rgb(SURFACE_WELL))
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(ACCENT_VIOLET))
+                        .child("Shamir 2-of-3 Shares (store each share separately):"),
+                );
+            for (sidx, s) in self.v3_shamir_shares.iter().enumerate() {
+                let full_share = format!("s3hive-share-v1:{}:{}:{}", s.index, s.holder_label, s.data_hex);
+                let idx_num = s.index;
+                shares_col = shares_col.child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_xs()
+                                .text_color(rgb(INK_SECONDARY))
+                                .child(format!("#{} ({}): {}", s.index, s.holder_label, s.data_hex)),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("v3-copy-share-{sidx}")))
+                                .cursor_pointer()
+                                .px_2()
+                                .py(px(3.0))
+                                .rounded(px(6.0))
+                                .bg(rgba(GLASS_BTN_BG))
+                                .hover(|st| st.bg(rgba(GLASS_BTN_HOVER)))
+                                .text_xs()
+                                .whitespace_nowrap()
+                                .text_color(rgb(INK_PRIMARY))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.action_copy_text(
+                                        full_share.clone(),
+                                        &format!("Copied full Shamir share #{idx_num}"),
+                                        cx,
+                                    );
+                                }))
+                                .child(format!("Copy Share #{idx_num}")),
+                        ),
+                );
+            }
+            opt_panel = opt_panel.child(shares_col);
         }
         page = page.child(opt_panel);
 
@@ -5302,7 +5445,6 @@ impl S3FlyDesktopApp {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .truncate()
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(rgb(ACCENT_VIOLET))

@@ -581,6 +581,11 @@ impl UserIdentityLink {
                 recovery_phrase,
             });
         }
+        if trimmed.contains("://") || trimmed.starts_with("magnet:?") {
+            return Err(S3FlyError::InvalidArgument(
+                "not a personal identity link or recovery phrase (expected 's3fly://identity?...' or 16 recovery words)".into(),
+            ));
+        }
         if trimmed.len() < 8 {
             return Err(S3FlyError::InvalidArgument(
                 "recovery phrase must be at least 8 characters".into(),
@@ -591,6 +596,21 @@ impl UserIdentityLink {
             recovery_phrase: trimmed.to_string(),
         })
     }
+}
+
+/// Format query parameters into a sorted AWS SigV4 canonical query string (`Key=Value&...`).
+pub fn canonical_s3_query(params: &BTreeMap<String, String>) -> String {
+    params
+        .iter()
+        .map(|(k, v)| {
+            format!(
+                "{}={}",
+                utf8_percent_encode(k, AWS_URI_ENCODE_SET),
+                utf8_percent_encode(v, AWS_URI_ENCODE_SET)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("&")
 }
 
 /// AWS SigV4 credentials for S3 authentication and presigned URLs.
@@ -1085,5 +1105,22 @@ mod tests {
             &creds,
         )
         .is_err());
+    }
+
+    #[test]
+    fn identity_link_rejects_hive_join_links_and_canonicalizes_s3_query() {
+        assert!(UserIdentityLink::parse("s3fly://join?xt=urn:s3fly:grp-1&dn=Home&sk=abc123").is_err());
+        assert!(UserIdentityLink::parse("magnet:?xt=urn:s3fly:grp-1&sk=abc123").is_err());
+        let ok = UserIdentityLink::parse("s3fly://identity?n=Maya&p=honey%20amber%20quartz%20prism").unwrap();
+        assert_eq!(ok.display_name.as_deref(), Some("Maya"));
+
+        let mut q = BTreeMap::new();
+        q.insert("prefix".to_string(), "photos/2026/".to_string());
+        q.insert("list-type".to_string(), "2".to_string());
+        q.insert("location".to_string(), String::new());
+        assert_eq!(
+            canonical_s3_query(&q),
+            "list-type=2&location=&prefix=photos%2F2026%2F"
+        );
     }
 }

@@ -805,6 +805,7 @@ const S = {
   events: [],
   witnesses: [],
   syncFolders: [],
+  expandedGroupQrId: null,
   token: localStorage.getItem('s3fly_token') || '',
   animT: 0,
   burst: 0,
@@ -883,6 +884,58 @@ function toast(msg, err = false) {
     clearTimeout(floatToastTimer);
     floatToastTimer = setTimeout(() => ft.classList.remove('show'), 2800);
   }
+}
+
+function copyText(text, okMsg = 'Copied!') {
+  const str = String(text ?? '');
+  if (!str) return;
+  const fallbackCopy = () => {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = str;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      toast(okMsg);
+    } catch (_) {
+      toast('Copy failed in this browser context', true);
+    }
+  };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(str).then(() => toast(okMsg)).catch(fallbackCopy);
+  } else {
+    fallbackCopy();
+  }
+}
+
+function flyObjectUrl(bucket, key, downloadName = null) {
+  const cleanKey = String(key || '').split('/').map(encodeURIComponent).join('/');
+  const base = `/_fly/objects/${encodeURIComponent(bucket)}/${cleanKey}`;
+  const params = new URLSearchParams();
+  if (downloadName) {
+    params.set('response-content-disposition', `attachment; filename="${downloadName}"`);
+  }
+  if (S.passId) {
+    params.set('pass', S.passId);
+  }
+  const qs = params.toString();
+  return qs ? `${base}?${qs}` : base;
+}
+
+function safeLanWebUrl(rawUrl) {
+  const val = String(rawUrl || '').trim();
+  if (!val || /\/\/(127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(val)) {
+    const loc = (location.origin + '/ui').replace(/\/$/, '');
+    if (/\/\/(127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(loc)) {
+      return 'http://<your-mac-lan-ip>:9000/ui';
+    }
+    return loc;
+  }
+  return val.replace(/\/$/, '');
 }
 
 function humanizeName(slug) {
@@ -977,8 +1030,18 @@ async function refreshAll(isBackground = false) {
     if (!S.passId) {
       S.auth = await fetch('/_fly/ui/auth/status', { headers: apiHeaders() }).then(r => r.json());
       if (!S.auth.authenticated) {
-        if (S.auth.passcode_enabled) showLockModal();
-        else if (!isBackground) toast('Set a Web UI passcode on the host to manage hives remotely', true);
+        if (S.auth.passcode_enabled) {
+          showLockModal();
+        } else {
+          const stage = document.getElementById('stage');
+          if (stage && !isBackground) {
+            stage.innerHTML = `<div class="panel panel-pad" style="max-width:540px;margin:48px auto;text-align:center;display:flex;flex-direction:column;gap:12px">
+              <strong style="font-size:16px">Remote Web UI Needs a LAN Passcode</strong>
+              <div style="font-size:13px;color:var(--ink-2);line-height:1.5">This S3-Hive node has no Web UI passcode yet. Set a passcode on the host computer (Desktop Settings or <code>--web-passcode</code>) or open a Guest Pass link to access over Wi-Fi/LAN.</div>
+            </div>`;
+          }
+          if (!isBackground) toast('Set a Web UI passcode on the host to manage hives remotely', true);
+        }
         return;
       }
     }
@@ -992,7 +1055,16 @@ async function refreshAll(isBackground = false) {
         S.passId = '';
         sessionStorage.removeItem('s3hive_pass');
         S.viewer = await apiGet('/_fly/viewer');
-        toast('Guest pass expired or revoked — returned to your member view', true);
+        toast('Guest pass expired or revoked: returned to your member view', true);
+      } else if (S.passId && S.urlLockedPass) {
+        const stage = document.getElementById('stage');
+        if (stage) {
+          stage.innerHTML = `<div class="panel panel-pad" style="max-width:520px;margin:48px auto;text-align:center;display:flex;flex-direction:column;gap:12px">
+            <strong style="font-size:16px;color:var(--rose)">Guest Link Expired or Revoked</strong>
+            <div style="font-size:13px;color:var(--ink-2);line-height:1.5">This Pollinator Guest Pass is no longer active. Ask the Hive owner for a new guest link.</div>
+          </div>`;
+        }
+        return;
       } else {
         throw e;
       }
@@ -1183,6 +1255,10 @@ function renderChrome() {
   // 3-Way Segmented Mode Control
   const ms = document.getElementById('mode-seg');
   ms.style.display = pol ? 'none' : 'inline-flex';
+  const idBtn = document.getElementById('top-identity-btn');
+  if (idBtn) idBtn.style.display = pol ? 'none' : '';
+  const searchBtn = document.getElementById('top-search-btn');
+  if (searchBtn && pol) searchBtn.style.display = 'none';
   for (const m of ['everyday', 'standard', 'pro']) {
     const btn = document.getElementById('mode-btn-' + m);
     if (btn) btn.classList.toggle('active', S.mode === m);
@@ -1433,6 +1509,10 @@ async function syncAllHivesNow() {
 }
 
 async function copyShareLink(bucket, key) {
+  if (S.scope !== 'common') {
+    toast('Only Shared Drive (Common) files can be shared via link', true);
+    return;
+  }
   const res = await apiGet(`/_fly/presign?bucket=${encodeURIComponent(bucket)}&key=${encodeURIComponent(key)}&expires=300`);
   S.shareLink = {
     key,
@@ -1441,10 +1521,8 @@ async function copyShareLink(bucket, key) {
     hive_name: res.hive_name || null,
     hive_invite_uri: res.hive_invite_uri || null,
   };
-  const clipText = res.hive_invite_uri || res.download_url;
-  navigator.clipboard?.writeText(clipText).catch(()=>{});
-  toast(res.hive_name
-    ? `Copied Hive invite for '${res.hive_name}' (5G+ & Wi-Fi); Wi-Fi download link also ready`
+  copyText(res.download_url, res.hive_name
+    ? `Copied 5-min Wi-Fi download link for '${key}' (Hive invite for '${res.hive_name}' also ready)`
     : `Copied 5-min Wi-Fi download link for '${key}'`);
   renderStage(false);
 }
@@ -1502,6 +1580,10 @@ function mountLiveCanvas() {
 
 function renderStage(isBackground = false) {
   const el = document.getElementById('stage');
+  if (isBackground && document.activeElement && el.contains(document.activeElement)
+      && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) {
+    return;
+  }
   // Detach live canvas cleanly before updating innerHTML so browser never destroys its GPU backing store!
   if (S.liveCanvas && S.liveCanvas.parentElement) {
     S.liveCanvas.parentElement.removeChild(S.liveCanvas);
@@ -1577,8 +1659,8 @@ function renderEverydayFilesView() {
       <div class="row-between" style="margin-bottom:6px;gap:8px;flex-wrap:wrap">
         <div class="row"><span class="chip chip-blue">${S.shareLink.hive_name ? 'Hive Share Ready' : 'Wi-Fi Link · 5 min'}</span><strong>${esc(S.shareLink.key)}</strong></div>
         <div class="row">
-          ${S.shareLink.hive_invite_uri ? `<button class="btn btn-primary btn-sm" onclick="navigator.clipboard?.writeText('${esc(S.shareLink.hive_invite_uri)}');toast('Copied Hive invite link (works over 5G+ &amp; Wi-Fi)')">${ico('link')} Copy Hive Invite</button>` : ''}
-          <button class="btn ${S.shareLink.hive_invite_uri ? '' : 'btn-primary'} btn-sm" onclick="navigator.clipboard?.writeText('${esc(S.shareLink.download_url)}');toast('Copied 5-min Wi-Fi download link')">Copy Wi-Fi Link</button>
+          ${S.shareLink.hive_invite_uri ? `<button class="btn btn-primary btn-sm" onclick="copyText('${esc(S.shareLink.hive_invite_uri)}','Copied Hive invite link (works over 5G+ & Wi-Fi)')">${ico('link')} Copy Hive Invite</button>` : ''}
+          <button class="btn ${S.shareLink.hive_invite_uri ? '' : 'btn-primary'} btn-sm" onclick="copyText('${esc(S.shareLink.download_url)}','Copied 5-min Wi-Fi download link')">Copy Wi-Fi Link</button>
           <a class="btn btn-sm" href="${esc(S.shareLink.url)}" target="_blank">Open</a>
           <button class="btn btn-sm" onclick="S.shareLink=null;renderStage(false)">✕</button>
         </div>
@@ -1599,7 +1681,7 @@ function renderEverydayFilesView() {
           ? 'Only files in the Shared Drive are visible with a guest link.'
           : 'These files belong to another person’s Private Lockbox and cannot be opened on this computer.'}
       </div>
-      ${pol ? `<button class="btn btn-primary btn-sm" style="margin-top:14px" onclick="setScope('common')">Back to Shared Drive</button>` : ''}
+      ${pol ? `<button class="btn btn-primary btn-sm" style="margin-top:14px" onclick="setScope('common')">Back to Shared Drive</button>` : `<button class="btn btn-primary btn-sm" style="margin-top:14px" onclick="setTab('settings')">Go to Backup &amp; Safety to Enter 16 Words</button>`}
     </div>`;
   } else {
     if (b.prefix) {
@@ -1616,8 +1698,7 @@ function renderEverydayFilesView() {
     for (const f of b.files) {
       const [lbl, cls] = evFileKindClass(f.name);
       const sel = S.selectedFile === f.key;
-      const passQ = S.passId ? `&pass=${encodeURIComponent(S.passId)}` : '';
-      const dlUrl = `/${encodeURIComponent(b.bucket)}/${f.key.split('/').map(encodeURIComponent).join('/')}?response-content-disposition=${encodeURIComponent('attachment; filename="'+f.name+'"')}${passQ}`;
+      const dlUrl = flyObjectUrl(b.bucket, f.key, f.name);
       rowsHtml += `<div class="ev-row ${sel?'selected':''}" onclick="selectFile('${esc(f.key)}')">
         <div class="file-left">
           <div class="ev-icon-box ${cls}">${esc(lbl)}</div>
@@ -1630,7 +1711,7 @@ function renderEverydayFilesView() {
         <div class="ev-col-hide tnum" style="font-size:12px;color:var(--ink-2)">${fmtBytes(f.size)}</div>
         <div class="row" style="justify-content:flex-end" onclick="event.stopPropagation()">
           <a class="btn btn-sm" href="${dlUrl}" download="${esc(f.name)}" title="Download">${ico('download')}</a>
-          ${!pol ? `<button class="btn btn-sm" onclick="copyShareLink('${esc(b.bucket)}','${esc(f.key)}')" title="Copy temporary link">${ico('link')}</button>` : ''}
+          ${(!pol && S.scope === 'common') ? `<button class="btn btn-sm" onclick="copyShareLink('${esc(b.bucket)}','${esc(f.key)}')" title="Copy temporary link">${ico('link')}</button>` : ''}
           ${!pol ? `<button class="btn btn-sm btn-red" onclick="deleteObject('${esc(b.bucket)}','${esc(f.key)}')" title="Delete">${ico('trash')}</button>` : ''}
         </div>
       </div>`;
@@ -1650,10 +1731,8 @@ function renderEverydayFilesView() {
     const ext = (fname.split('.').pop() || '').toLowerCase();
     const isVideo = ['mp4','mov','webm','mkv','m4v'].includes(ext);
     const isAudio = ['mp3','wav','flac','m4a','ogg'].includes(ext);
-    const passQ = S.passId ? `&pass=${encodeURIComponent(S.passId)}` : '';
-    const streamQ = S.passId ? `?pass=${encodeURIComponent(S.passId)}` : '';
-    const rawUrl = `/${encodeURIComponent(b.bucket)}/${S.selectedFile.split('/').map(encodeURIComponent).join('/')}`;
-    const dlUrl = `${rawUrl}?response-content-disposition=${encodeURIComponent('attachment; filename="'+fname+'"')}${passQ}`;
+    const streamUrl = flyObjectUrl(b.bucket, S.selectedFile, null);
+    const dlUrl = flyObjectUrl(b.bucket, S.selectedFile, fname);
     previewHtml = `<div class="panel preview-panel">
       <div class="row-between">
         <strong style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(fname)}</strong>
@@ -1662,14 +1741,14 @@ function renderEverydayFilesView() {
       ${p ? `<div style="font-size:11.5px;color:var(--ink-3)">Added by ${esc(p.uploaded_by_name)} · ${fmtBytes(p.size)}</div>` : ''}
       ${!p ? `<div class="preview-box">Loading preview…</div>` :
         p.kind === 'image' ? `<div class="preview-box"><img src="${p.image_data_url}" alt="${esc(fname)}" /></div>` :
-        isVideo ? `<div class="preview-box"><video controls preload="metadata" style="width:100%;max-height:240px;border-radius:8px;background:#000" src="${rawUrl + streamQ}"></video></div>` :
-        isAudio ? `<div class="preview-box"><audio controls preload="metadata" style="width:100%" src="${rawUrl + streamQ}"></audio></div>` :
+        isVideo ? `<div class="preview-box"><video controls preload="metadata" style="width:100%;max-height:240px;border-radius:8px;background:#000" src="${streamUrl}"></video></div>` :
+        isAudio ? `<div class="preview-box"><audio controls preload="metadata" style="width:100%" src="${streamUrl}"></audio></div>` :
         p.kind === 'text' ? `<div class="preview-box">${esc(p.text_preview)}${p.truncated ? '\n\n… (preview shortened)' : ''}</div>` :
         `<div class="preview-box" style="text-align:center;padding:24px 12px">No inline preview available for this file type.\nClick Download below to open it on your computer.</div>`
       }
       <div class="row">
         <a class="btn btn-primary btn-sm" href="${dlUrl}" download="${esc(fname)}">${ico('download')} Download</a>
-        ${!pol ? `<button class="btn btn-sm" onclick="copyShareLink('${esc(b.bucket)}','${esc(S.selectedFile)}')">${ico('link')} Share Link</button>` : ''}
+        ${(!pol && S.scope === 'common') ? `<button class="btn btn-sm" onclick="copyShareLink('${esc(b.bucket)}','${esc(S.selectedFile)}')">${ico('link')} Share Link</button>` : ''}
       </div>
     </div>`;
   }
@@ -1743,7 +1822,7 @@ function renderEverydayFilesView() {
 
 function renderEverydaySharingView() {
   const p = S.p2p || {};
-  const baseWeb = (p.lan_web_ui_url || (location.origin + '/ui')).replace(/\/$/, '');
+  const baseWeb = safeLanWebUrl(p.lan_web_ui_url);
   const activeGuests = S.pollinators.filter(g => !g.revoked);
   return `
     <div class="page-hdr">
@@ -1791,7 +1870,7 @@ function renderEverydaySharingView() {
               <div style="font-size:11px;color:var(--ink-3);margin-top:3px;word-break:break-all">${esc(link)}</div>
             </div>
             <div class="row">
-              ${!pass.revoked ? `<button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(link)}');toast('Guest link copied!')">Copy Link</button>` : ''}
+              ${!pass.revoked ? `<button class="btn btn-sm" onclick="copyText('${esc(link)}','Guest link copied!')">Copy Link</button>` : ''}
               ${!pass.revoked ? `<button class="btn btn-sm" onclick="enterPollinatorPass('${esc(pass.pass_id)}')">Preview</button>` : ''}
               ${!pass.revoked ? `<button class="btn btn-sm btn-red" onclick="revokePollinator('${esc(pass.pass_id)}')">Remove</button>` : ''}
             </div>
@@ -1810,6 +1889,7 @@ function renderEverydaySharingView() {
       ${S.groups.length ? S.groups.map(ov => {
         const g = ov.group;
         const devs = Object.values(g.devices);
+        const qrOpen = S.expandedGroupQrId === g.id;
         return `<div style="padding:14px 16px;border-radius:12px;background:var(--well);border:1px solid var(--rim-subtle);display:flex;flex-direction:column;gap:12px">
           <div class="row-between">
             <div>
@@ -1818,14 +1898,23 @@ function renderEverydaySharingView() {
             </div>
             <div class="row">
               <button class="btn btn-sm" onclick="selectBucket('${esc(g.buckets[0]||S.bucket)}','')">Open Folder</button>
-              <button class="btn btn-sm btn-primary" onclick="navigator.clipboard?.writeText('${esc(ov.magnet_uri)}');toast('Invite link copied — send it to family!')">${ico('link')} Copy Invite</button>
+              <button class="btn btn-sm" onclick="S.expandedGroupQrId=(S.expandedGroupQrId==='${esc(g.id)}'?null:'${esc(g.id)}');renderStage(false)">${qrOpen ? 'Hide QR' : 'Show QR'}</button>
+              <button class="btn btn-sm btn-primary" onclick="copyText('${esc(ov.magnet_uri)}','Invite link copied!')">${ico('link')} Copy Invite</button>
             </div>
           </div>
+          ${qrOpen && ov.invite_qr_svg ? `<div style="padding:12px;border-radius:10px;background:var(--rail);border:1px solid var(--rim-subtle);display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+            <div style="border-radius:8px;overflow:hidden;border:1px solid var(--rim-subtle);background:#fff;line-height:0">${ov.invite_qr_svg}</div>
+            <div style="flex:1;min-width:180px;display:flex;flex-direction:column;gap:4px">
+              <strong>Scan to join '${esc(g.name)}'</strong>
+              <div style="font-size:12px;color:var(--ink-2)">Open S3-Hive on iPhone or Android -> Sharing -> Scan QR Code.</div>
+              <div style="font-size:11px;color:var(--ink-3);word-break:break-all">${esc(ov.qr_uri || ov.magnet_uri)}</div>
+            </div>
+          </div>` : ''}
           <div class="row" style="gap:8px">
             ${devs.map(d => `<span class="chip"><span class="dot" style="background:${d.online?'var(--emerald)':'var(--rose)'}"></span>${esc(d.device_name)}</span>`).join('')}
           </div>
         </div>`;
-      }).join('') : `<div style="font-size:12.5px;color:var(--ink-3)">No family groups yet — click <strong>New Family Group</strong> above to create one.</div>`}
+      }).join('') : `<div style="font-size:12.5px;color:var(--ink-3)">No family groups yet: click <strong>New Family Group</strong> above to create one.</div>`}
     </div>
   `;
 }
@@ -1837,8 +1926,8 @@ function renderEverydaySafetyView() {
   const alive = topoDevs.length ? topoDevs.filter(n => n.state === 'Alive').length : (st?.alive_nodes || 0);
   const total = topoDevs.length || (st?.total_nodes || 0);
   const offline = Math.max(0, total - alive);
-  const healthy = offline === 0 && alive > 0;
   const losses = st?.durability?.max_simultaneous_losses || 0;
+  const healthy = offline === 0 && alive > 1 && losses > 0;
   const words = String(v.recovery_phrase || '').trim().split(/[\s-]+/).filter(Boolean);
   const modeCards = [
     ['everyday', 'Everyday', 'Light, distraction-free personal drive built for everyday files and family sharing.'],
@@ -1858,9 +1947,11 @@ function renderEverydaySafetyView() {
         <div class="row-nowrap" style="gap:16px;min-width:0;flex:1">
           <div class="ev-shield ${healthy?'':'warn'}" style="width:46px;height:46px;border-radius:13px">${ico('shield','ico ico-lg')}</div>
           <div style="min-width:0;flex:1">
-            <div style="font-size:17px;font-weight:700">${healthy ? 'Your files are safely backed up' : 'Some devices are offline — files remain safe'}</div>
+            <div style="font-size:17px;font-weight:700">${(alive <= 1 || losses === 0) ? 'Single Device (Connect a 2nd Device for Redundancy)' : healthy ? 'Your files are safely backed up' : 'Some devices are offline: files remain safe'}</div>
             <div style="font-size:12.5px;color:var(--ink-2);margin-top:3px;line-height:1.45">
-              End-to-end encrypted across ${alive} of ${total} connected devices. Even if ${losses} device${losses===1?'':'s'} stop working at once, nothing is lost.
+              ${(alive <= 1 || losses === 0)
+                ? 'Encrypted on 1 device. Connect another Mac, phone, or Cloud Witness so files survive hardware failure.'
+                : `End-to-end encrypted across ${alive} of ${total} connected devices. Even if ${losses} device${losses===1?'':'s'} stop working at once, nothing is lost.`}
             </div>
           </div>
         </div>
@@ -1939,11 +2030,12 @@ function renderEverydaySafetyView() {
       ${S.syncFolders.length ? S.syncFolders.map(r => `
         <div class="row-between" style="padding:10px 14px;border-radius:10px;background:var(--well);border:1px solid var(--rim-subtle)">
           <div style="min-width:0">
-            <div style="font-weight:600;font-size:12.5px">${esc(r.local_path)} → ${esc(humanizeName(r.bucket))}</div>
+            <div style="font-weight:600;font-size:12.5px">${esc(r.local_path)} → ${esc(humanizeName(r.bucket))} ${r.last_conflicts ? `<span class="chip chip-gold">${r.last_conflicts} conflicts</span>` : ''}</div>
             <div style="font-size:11px;color:var(--ink-3);margin-top:2px">${r.enabled ? 'Syncing automatically' : 'Paused'}${r.last_synced_at ? ' · Last checked ' + new Date(r.last_synced_at).toLocaleTimeString() : ''}</div>
           </div>
           <div class="row">
             <button class="btn btn-sm" onclick="runSyncFolderNow('${esc(r.id)}')">Sync Now</button>
+            <button class="btn btn-sm" onclick="toggleSyncFolder('${esc(r.id)}',${!r.enabled})">${r.enabled ? 'Pause' : 'Resume'}</button>
             <button class="btn btn-sm btn-red" onclick="removeSyncFolder('${esc(r.id)}')">Stop</button>
           </div>
         </div>`).join('') : `<div style="font-size:12px;color:var(--ink-3)">No local folders added yet.</div>`}
@@ -1957,8 +2049,8 @@ function renderEverydaySafetyView() {
         </div>
         <div class="row">
           <button class="btn btn-primary btn-sm" onclick="S.showIdQr=!S.showIdQr;renderStage(false)">${S.showIdQr ? 'Hide QR Code' : 'Show Pairing QR'}</button>
-          <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(v.identity_uri||'')}');toast('Pairing link copied')">Copy Link</button>
-          <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(v.recovery_phrase||'')}');toast('16 recovery words copied')">Copy 16 Words</button>
+          <button class="btn btn-sm" onclick="copyText('${esc(v.identity_uri||'')}','Pairing link copied')">Copy Link</button>
+          <button class="btn btn-sm" onclick="copyText('${esc(v.recovery_phrase||'')}','16 recovery words copied')">Copy 16 Words</button>
         </div>
       </div>
       ${S.showIdQr && v.qr_svg ? `<div style="padding:14px;border-radius:12px;background:var(--rail);border:1px solid var(--rim-subtle);display:flex;align-items:center;gap:18px;flex-wrap:wrap">
@@ -2097,8 +2189,7 @@ function renderFilesView() {
     for (const f of b.files) {
       const [kind, c1, c2] = badgeStyle(f.name);
       const sel = S.selectedFile === f.key;
-      const passQ = S.passId ? `&pass=${encodeURIComponent(S.passId)}` : '';
-      const dlUrl = `/${encodeURIComponent(b.bucket)}/${f.key.split('/').map(encodeURIComponent).join('/')}?response-content-disposition=${encodeURIComponent('attachment; filename="'+f.name+'"')}${passQ}`;
+      const dlUrl = flyObjectUrl(b.bucket, f.key, f.name);
       listRows += `<div class="file-row ${sel?'selected':''}" onclick="selectFile('${esc(f.key)}')">
         <div class="file-left">
           ${badgeHtml(kind, c1, c2)}
@@ -2111,7 +2202,7 @@ function renderFilesView() {
           <span style="font-size:11.5px;color:var(--ink-2);margin-right:2px">${fmtBytes(f.size)}</span>
           ${scopeChip(f.storage_scope)}
           <a class="btn btn-sm" href="${dlUrl}" download="${esc(f.name)}">↓</a>
-          ${!pol ? `<button class="btn btn-sm" onclick="copyShareLink('${esc(b.bucket)}','${esc(f.key)}')">Share</button>` : ''}
+          ${(!pol && S.scope === 'common') ? `<button class="btn btn-sm" onclick="copyShareLink('${esc(b.bucket)}','${esc(f.key)}')">Share</button>` : ''}
           ${!pol ? `<button class="btn btn-sm btn-red" onclick="deleteObject('${esc(b.bucket)}','${esc(f.key)}')">×</button>` : ''}
         </div>
       </div>`;
@@ -2132,11 +2223,8 @@ function renderFilesView() {
     const ext = (fname.split('.').pop() || '').toLowerCase();
     const isVideo = ['mp4','mov','webm','mkv','m4v'].includes(ext);
     const isAudio = ['mp3','wav','flac','m4a','ogg'].includes(ext);
-    const passQ = S.passId ? `&pass=${encodeURIComponent(S.passId)}` : '';
-    const streamQ = S.passId ? `?pass=${encodeURIComponent(S.passId)}` : '';
-    const rawUrl = `/${encodeURIComponent(b.bucket)}/${S.selectedFile.split('/').map(encodeURIComponent).join('/')}`;
-    const streamUrl = rawUrl + streamQ;
-    const dlUrl = `${rawUrl}?response-content-disposition=${encodeURIComponent('attachment; filename="'+fname+'"')}${passQ}`;
+    const streamUrl = flyObjectUrl(b.bucket, S.selectedFile, null);
+    const dlUrl = flyObjectUrl(b.bucket, S.selectedFile, fname);
     previewHtml = `<div class="panel preview-panel">
       <div class="row-between">
         <strong style="font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(fname)}</strong>
@@ -2152,7 +2240,7 @@ function renderFilesView() {
       }
       <div class="row">
         <a class="btn btn-primary btn-sm" href="${dlUrl}" download="${esc(fname)}">↓ Download</a>
-        ${!pol ? `<button class="btn btn-sm" onclick="copyShareLink('${esc(b.bucket)}','${esc(S.selectedFile)}')">Copy Link</button>` : ''}
+        ${(!pol && S.scope === 'common') ? `<button class="btn btn-sm" onclick="copyShareLink('${esc(b.bucket)}','${esc(S.selectedFile)}')">Copy Link</button>` : ''}
       </div>
     </div>`;
   }
@@ -2171,8 +2259,8 @@ function renderFilesView() {
       <div class="row-between" style="margin-bottom:6px;gap:8px;flex-wrap:wrap">
         <div class="row"><span class="chip chip-blue">${S.shareLink.hive_name ? 'Hive Share' : 'Wi-Fi Link · 5m'}</span><strong>${esc(S.shareLink.key)}</strong></div>
         <div class="row">
-          ${S.shareLink.hive_invite_uri ? `<button class="btn btn-primary btn-sm" onclick="navigator.clipboard?.writeText('${esc(S.shareLink.hive_invite_uri)}');toast('Copied Hive invite link')">Copy Hive Invite</button>` : ''}
-          <button class="btn ${S.shareLink.hive_invite_uri ? '' : 'btn-primary'} btn-sm" onclick="navigator.clipboard?.writeText('${esc(S.shareLink.download_url)}');toast('Copied 5-min Wi-Fi download link')">Copy Wi-Fi Link</button>
+          ${S.shareLink.hive_invite_uri ? `<button class="btn btn-primary btn-sm" onclick="copyText('${esc(S.shareLink.hive_invite_uri)}','Copied Hive invite link')">Copy Hive Invite</button>` : ''}
+          <button class="btn ${S.shareLink.hive_invite_uri ? '' : 'btn-primary'} btn-sm" onclick="copyText('${esc(S.shareLink.download_url)}','Copied 5-min Wi-Fi download link')">Copy Wi-Fi Link</button>
           <a class="btn btn-sm" href="${esc(S.shareLink.url)}" target="_blank">Open</a>
           <button class="btn btn-sm" onclick="S.shareLink=null;renderStage(false)">×</button>
         </div>
@@ -2247,7 +2335,7 @@ function renderFilesView() {
 
 function renderGroupsView() {
   const p = S.p2p || {};
-  const baseWeb = (p.lan_web_ui_url || (location.origin + '/ui')).replace(/\/$/, '');
+  const baseWeb = safeLanWebUrl(p.lan_web_ui_url);
   return `
     <div class="page-hdr">
       <div>
@@ -2295,11 +2383,11 @@ function renderGroupsView() {
             </div>
             <div class="row">
               ${!pass.revoked ? `<button class="btn btn-sm" onclick="enterPollinatorPass('${esc(pass.pass_id)}')">Preview</button>` : ''}
-              ${!pass.revoked ? `<button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(link)}');toast('Copied Pollinator Pass URL!')">Copy Link</button>` : ''}
-              ${!pass.revoked ? `<button class="btn btn-sm btn-red" onclick="revokePollinator('${esc(pass.pass_id)}')">Revoke</button>` : ''}
+              ${!pass.revoked ? `<button class="btn btn-sm" onclick="copyText('${esc(link)}','Copied Pollinator Pass URL!')">Copy Link</button>` : ''}
+              ${!pass.revoked ? `<button class="btn btn-sm btn-red" onclick="revokePollinator('${esc(pass.pass_id)}')">Remove</button>` : ''}
             </div>
           </div>`;
-        }).join('') : `<div style="font-size:12px;color:var(--ink-3);padding:4px 2px">No Pollinator Passes issued yet — create one above to share Common files safely with guests.</div>`}
+        }).join('') : `<div style="font-size:12px;color:var(--ink-3);padding:4px 2px">No Pollinator Passes issued yet: create one above to share Common files safely with guests.</div>`}
       </div>
     </div>
 
@@ -2309,10 +2397,10 @@ function renderGroupsView() {
           <span class="chip ${p.iroh_online ? 'chip-green' : 'chip-gold'}">${p.iroh_online ? 'iroh NAT-P2P Online' : 'LAN Discovery Only'}</span>
           <strong>This Device's Internet P2P Identity</strong>
         </div>
-        ${p.iroh_node_id ? `<button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(p.iroh_node_id)}');toast('Copied iroh EndpointId')">Copy Peer ID</button>` : ''}
+        ${p.iroh_node_id ? `<button class="btn btn-sm" onclick="copyText('${esc(p.iroh_node_id)}','Copied iroh EndpointId')">Copy Peer ID</button>` : ''}
       </div>
       <div class="code-well">${esc(p.iroh_node_id || 'Starting iroh QUIC endpoint…')}</div>
-      <div style="font-size:11.5px;color:var(--ink-3);margin-top:8px">Open on iPhone / Android (PWA installable): <strong style="color:var(--ink-2)">${esc(p.lan_web_ui_url || location.href)}</strong></div>
+      <div style="font-size:11.5px;color:var(--ink-3);margin-top:8px">Open on iPhone / Android (PWA installable): <strong style="color:var(--ink-2)">${esc(safeLanWebUrl(p.lan_web_ui_url))}</strong></div>
     </div>
 
     ${(() => {
@@ -2377,9 +2465,18 @@ function renderGroupsView() {
           <div class="row">
             <button class="btn btn-sm" onclick="selectBucket('${esc(g.buckets[0]||S.bucket)}','')">Open Files</button>
             <button class="btn btn-cyan btn-sm" onclick="syncGroup('${esc(g.id)}')">Sync</button>
-            <button class="btn btn-gold btn-sm" onclick="navigator.clipboard?.writeText('${esc(ov.magnet_uri)}');toast('Copied s3fly:// Hive invite link!')">Copy Invite Link</button>
+            <button class="btn btn-sm" onclick="S.expandedGroupQrId=(S.expandedGroupQrId==='${esc(g.id)}'?null:'${esc(g.id)}');renderStage(false)">${S.expandedGroupQrId === g.id ? 'Hide QR' : 'Show QR'}</button>
+            <button class="btn btn-gold btn-sm" onclick="copyText('${esc(ov.magnet_uri)}','Copied s3fly:// Hive invite link!')">Copy Invite Link</button>
           </div>
         </div>
+        ${S.expandedGroupQrId === g.id && ov.invite_qr_svg ? `<div style="padding:12px;border-radius:10px;background:var(--well);border:1px solid var(--rim-subtle);display:flex;align-items:center;gap:16px;flex-wrap:wrap">
+          <div style="border-radius:8px;overflow:hidden;border:1px solid var(--rim-subtle);background:#fff;line-height:0">${ov.invite_qr_svg}</div>
+          <div style="flex:1;min-width:180px;display:flex;flex-direction:column;gap:4px">
+            <strong>Scan to join '${esc(g.name)}'</strong>
+            <div style="font-size:12px;color:var(--ink-2)">Open S3-Hive on iPhone/Android -> Sharing -> Scan QR Code.</div>
+            <div style="font-size:11px;color:var(--ink-3);word-break:break-all">${esc(ov.qr_uri || ov.magnet_uri)}</div>
+          </div>
+        </div>` : ''}
         <div style="padding:12px 14px;border-radius:12px;background:var(--well);border:1px solid var(--rim-subtle);display:flex;flex-direction:column;gap:9px">
           <div style="height:10px;border-radius:999px;background:rgba(128,128,128,0.16);overflow:hidden;display:flex">
             <div style="width:${pMy.toFixed(2)}%;background:var(--blue)"></div>
@@ -2785,7 +2882,10 @@ function renderV3LabView() {
           <div><strong>${esc(s.label)}</strong><div style="font-size:11px;color:var(--ink-2)">${s.object_count} objs · ${s.pinned_shard_count} pinned shards · Locked until ${esc((s.locked_until||'').slice(0,10))}</div></div>
           <button class="btn btn-sm" onclick="restoreWormSnapshot('${esc(s.snapshot_id)}')">Restore</button>
         </div>`).join('') : '<div style="font-size:12px;color:var(--ink-3)">No WORM snapshots yet. Click "+ 30-Day WORM Snapshot" to lock a ransomware-proof recovery point.</div>'}
-        ${shares.length ? `<div class="code-well" style="font-size:11px"><strong>Shamir ${shares[0].threshold}-of-${shares[0].total_shares} Vault Recovery Shares (Commitment ${esc(shares[0].secret_commitment)}):</strong><br/>${shares.map(sh => `#${sh.index} (${esc(sh.holder_label)}): <code>${esc(sh.data_hex.slice(0,28))}...</code>`).join('<br/>')}</div>` : ''}
+        ${shares.length ? `<div class="code-well" style="font-size:11px;display:flex;flex-direction:column;gap:6px"><strong>Shamir ${shares[0].threshold}-of-${shares[0].total_shares} Vault Recovery Shares (Commitment ${esc(shares[0].secret_commitment)}):</strong>${shares.map(sh => {
+          const sharePayload = `s3hive-share-v1:${sh.index}:${sh.holder_label}:${sh.data_hex}`;
+          return `<div class="row-between" style="gap:8px;flex-wrap:nowrap"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">#${sh.index} (${esc(sh.holder_label)}): <code>${esc(sh.data_hex)}</code></span><button class="btn btn-sm" style="flex-shrink:0" onclick="copyText('${esc(sharePayload)}','Copied full Shamir share #${sh.index}')">Copy Share #${sh.index}</button></div>`;
+        }).join('')}</div>` : ''}
       </div>
     </div>
 
@@ -2940,7 +3040,7 @@ function renderApiView() {
   return `
     <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
       <div class="row-between"><strong style="font-size:15px">S3-Hive REST XML &amp; Swarm API</strong><span class="chip chip-green">Listening · ${esc(ep)}</span></div>
-      ${snips.map(([t, cmd]) => `<div class="code-well row-between" style="flex-wrap:nowrap;align-items:flex-start;gap:12px"><div style="flex:1;min-width:0"><div style="font-size:11px;color:var(--ink-3);margin-bottom:3px">${esc(t)}</div><div style="color:var(--ink-1)">${esc(cmd)}</div></div><button class="btn btn-sm" style="flex-shrink:0" onclick="navigator.clipboard?.writeText(${JSON.stringify(cmd)});toast('Copied command')">Copy</button></div>`).join('')}
+      ${snips.map(([t, cmd]) => `<div class="code-well row-between" style="flex-wrap:nowrap;align-items:flex-start;gap:12px"><div style="flex:1;min-width:0"><div style="font-size:11px;color:var(--ink-3);margin-bottom:3px">${esc(t)}</div><div style="color:var(--ink-1)">${esc(cmd)}</div></div><button class="btn btn-sm" style="flex-shrink:0" onclick="copyText(${esc(JSON.stringify(cmd))},'Copied command')">Copy</button></div>`).join('')}
     </div>
   `;
 }
@@ -2987,8 +3087,8 @@ function renderSettingsView() {
         <div class="row">
           <span class="chip chip-violet">${esc(v.owner_id || '')}</span>
           <button class="btn btn-primary btn-sm" onclick="S.showIdQr=!S.showIdQr;renderStage(false)">${S.showIdQr ? 'Hide QR' : 'Show Pairing QR'}</button>
-          <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(v.identity_uri||'')}');toast('Copied s3fly://identity pairing link')">Copy Link</button>
-          <button class="btn btn-sm" onclick="navigator.clipboard?.writeText('${esc(v.recovery_phrase||'')}');toast('Copied 16-word Private Vault recovery phrase')">Copy Key</button>
+          <button class="btn btn-sm" onclick="copyText('${esc(v.identity_uri||'')}','Copied s3fly://identity pairing link')">Copy Link</button>
+          <button class="btn btn-sm" onclick="copyText('${esc(v.recovery_phrase||'')}','Copied 16-word Private Vault recovery phrase')">Copy Key</button>
         </div>
       </div>
       ${S.showIdQr && v.qr_svg ? `<div style="padding:14px;border-radius:12px;background:var(--well);border:1px solid var(--rim-subtle);display:flex;align-items:center;gap:18px;flex-wrap:wrap">
@@ -3096,7 +3196,7 @@ function renderSettingsView() {
 
     <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:12px">
       <div class="row-between">
-        <div><strong>Install S3-Hive on iPhone / Android (PWA) &amp; LAN Passcode</strong><div class="page-sub">Open <strong>${esc(p.lan_web_ui_url || location.href)}</strong> on Safari or Chrome &rarr; <em>Add to Home Screen</em> for a native-feeling mobile app.</div></div>
+        <div><strong>Install S3-Hive on iPhone / Android (PWA) &amp; LAN Passcode</strong><div class="page-sub">Open <strong>${esc(safeLanWebUrl(p.lan_web_ui_url))}</strong> on Safari or Chrome &rarr; <em>Add to Home Screen</em> for a native-feeling mobile app.</div></div>
         <span class="chip ${S.auth.passcode_enabled ? 'chip-green' : ''}">${S.auth.passcode_enabled ? 'Passcode Active' : 'No Passcode'}</span>
       </div>
       <div class="row">
@@ -3175,11 +3275,10 @@ async function submitIssuePollinator() {
   const pass = await apiPost('/_fly/pollinators', {
     guest_name, can_upload_common, expires_hours: exp > 0 ? exp : null
   });
-  const baseWeb = (S.p2p?.lan_web_ui_url || (location.origin + '/ui')).replace(/\/$/, '');
+  const baseWeb = safeLanWebUrl(S.p2p?.lan_web_ui_url);
   const link = `${baseWeb}?pass=${encodeURIComponent(pass.pass_id)}`;
-  navigator.clipboard?.writeText(link).catch(()=>{});
+  copyText(link, `Issued Pollinator Pass '${pass.pass_id}' for ${guest_name} & copied guest link!`);
   document.getElementById('pol-guest-name').value = '';
-  toast(`Issued Pollinator Pass '${pass.pass_id}' for ${guest_name} & copied guest link!`);
   await refreshAll(false);
 }
 
@@ -3329,16 +3428,25 @@ async function submitCreateGroup() {
   const passphrase = document.getElementById('cg-pass').value.trim() || null;
   if (!name) return;
   const ov = await apiPost('/_fly/groups', { name, passphrase });
-  navigator.clipboard?.writeText(ov.magnet_uri).catch(()=>{});
+  copyText(ov.magnet_uri, `Created group '${ov.group.name}' & copied invite link!`);
   closeModals();
-  toast(`Created group '${ov.group.name}' & copied invite link!`);
   S.tab = 'groups'; await refreshAll(false);
 }
 async function submitJoinPassphrase() {
   const name = document.getElementById('jp-name').value.trim();
   const passphrase = document.getElementById('jp-pass').value.trim();
   const peer_hint = document.getElementById('jp-peer').value.trim() || null;
-  if (!name || !passphrase) return toast('Enter both Group Name and Passphrase', true);
+  if (name.startsWith('s3fly://join?') || name.startsWith('s3hive://join?') || name.startsWith('magnet:?')) {
+    const magnet_uri = name.replace(/^s3hive:\/\//, 's3fly://');
+    try {
+      const ov = await apiPost('/_fly/groups/join', { magnet_uri });
+      closeModals();
+      toast(`Connected via invite link & joined '${ov.group.name}'!`);
+      S.tab = 'groups'; await refreshAll(false);
+    } catch (e) { toast('Invite join failed: ' + e.message, true); }
+    return;
+  }
+  if (!name || !passphrase) return toast('Enter both Group Name and Passphrase (or paste s3fly://join?... link)', true);
   try {
     const ov = await apiPost('/_fly/groups/join-passphrase', { name, passphrase, peer_hint });
     closeModals();

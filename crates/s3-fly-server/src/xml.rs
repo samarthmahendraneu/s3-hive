@@ -34,6 +34,21 @@ pub fn error_xml(code: &str, message: &str, resource: &str, request_id: &str) ->
     )
 }
 
+pub fn bucket_location_xml(region: &str) -> String {
+    let clean = region.trim();
+    if clean.is_empty() || clean == "us-east-1" {
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<LocationConstraint xmlns="http://s3.amazonaws.com/doc/2006-03-01/"/>"#
+            .to_string()
+    } else {
+        format!(
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<LocationConstraint xmlns="http://s3.amazonaws.com/doc/2006-03-01/">{}</LocationConstraint>"#,
+            xml_escape(clean)
+        )
+    }
+}
+
 pub fn list_buckets_xml(buckets: &[BucketConfig], owner_id: &str) -> String {
     let mut items = String::new();
     for b in buckets {
