@@ -9,6 +9,7 @@ use s3_fly_core::durability::{compute_durability_report, recommend_profile};
 use s3_fly_core::{ErasureProfile, NodeInfo};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Mutable "DNA" (live operational hyperparameters) evolved autonomously by the AI Cortex.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,6 +146,7 @@ struct CortexInner {
 /// 4. Selects the highest-potential mutation given live telemetry + UCB1 exploration bonus.
 pub struct AiCortex {
     inner: RwLock<CortexInner>,
+    erasure_profile_locked: AtomicBool,
 }
 
 impl Default for AiCortex {
@@ -176,6 +178,7 @@ impl AiCortex {
                 targets: OptimizationTargets::default(),
                 last_constrained_decision: None,
             }),
+            erasure_profile_locked: AtomicBool::new(false),
         }
     }
 
@@ -198,7 +201,9 @@ impl AiCortex {
         let decision = solve_constrained_optimization(nodes, &targets, observed_p99_ms);
         let mut guard = self.inner.write();
         if decision.all_constraints_satisfied {
-            guard.active_genome.recommended_profile = decision.strategy.to_erasure_profile();
+            if !self.erasure_profile_locked.load(Ordering::Relaxed) {
+                guard.active_genome.recommended_profile = decision.strategy.to_erasure_profile();
+            }
             guard.active_genome.hedged_read_fanout = decision.hedged_read_fanout.min(4);
         }
         guard.last_constrained_decision = Some(decision.clone());
@@ -214,6 +219,7 @@ impl AiCortex {
     }
 
     pub fn set_recommended_profile(&self, profile: ErasureProfile) {
+        self.erasure_profile_locked.store(true, Ordering::Relaxed);
         let mut guard = self.inner.write();
         guard.active_genome.recommended_profile = profile;
         guard.champion_genome.recommended_profile = profile;
@@ -278,6 +284,11 @@ impl AiCortex {
         let mut best_ucb = f64::NEG_INFINITY;
 
         for arm_stat in &guard.arms {
+            if self.erasure_profile_locked.load(Ordering::Relaxed)
+                && arm_stat.arm == MutationArm::OptimizeErasureProfile
+            {
+                continue;
+            }
             let exploration = if arm_stat.pulls == 0 {
                 1.2
             } else {
@@ -292,7 +303,15 @@ impl AiCortex {
         }
 
         // 3. Apply candidate mutation to active genome
+        let locked_profile = if self.erasure_profile_locked.load(Ordering::Relaxed) {
+            Some(guard.active_genome.recommended_profile)
+        } else {
+            None
+        };
         let rationale = Self::apply_mutation(best_arm, metrics, &mut guard.active_genome);
+        if let Some(fixed) = locked_profile {
+            guard.active_genome.recommended_profile = fixed;
+        }
         guard.generation += 1;
         guard.last_arm = Some(best_arm);
         guard.last_fitness = current_fitness;
@@ -488,5 +507,16 @@ mod tests {
         assert_eq!(d2.generation, 2);
         assert!(d2.rolled_back);
         assert_eq!(cortex.status().rollbacks, 1);
+
+        // User-pinned RS profile must stay locked across evolve steps & optimizer runs
+        let pinned = ErasureProfile {
+            data_shards: 3,
+            parity_shards: 2,
+        };
+        cortex.set_recommended_profile(pinned);
+        for _ in 0..8 {
+            cortex.evolve_step(&healthy);
+        }
+        assert_eq!(cortex.genome().recommended_profile, pinned);
     }
 }

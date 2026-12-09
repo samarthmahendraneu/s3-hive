@@ -71,6 +71,10 @@ pub struct GroupStorageBreakdown {
 pub struct GroupOverview {
     pub group: SwarmGroup,
     pub magnet_uri: String,
+    #[serde(default)]
+    pub qr_uri: String,
+    #[serde(default)]
+    pub invite_qr_svg: String,
     pub total_pieces: usize,
     pub metadata_pieces: usize,
     pub object_pieces: usize,
@@ -459,8 +463,17 @@ impl GroupRegistry {
             })
         });
 
+        let magnet = group.magnet_with_iroh(tracker_url, local_iroh_id);
+        let magnet_uri = magnet.to_uri();
+        let qr_uri = magnet.to_qr_uri();
+        let invite_qr_svg = s3_fly_core::QrMatrix::encode_bytes(qr_uri.as_bytes())
+            .map(|m| m.to_svg(192))
+            .unwrap_or_default();
+
         GroupOverview {
-            magnet_uri: group.magnet_with_iroh(tracker_url, local_iroh_id).to_uri(),
+            magnet_uri,
+            qr_uri,
+            invite_qr_svg,
             group: visible_group,
             total_pieces,
             metadata_pieces: meta_pieces.len(),
