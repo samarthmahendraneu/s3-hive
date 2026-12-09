@@ -111,7 +111,12 @@ struct LabSafetyView: View {
                             HStack(spacing: 8) {
                                 Button(showCopiedPill ? "Copied!" : "Copy Pairing Link") {
                                     UIPasteboard.general.string = uri
+                                    HiveHaptics.success()
                                     showCopiedPill = true
+                                    Task {
+                                        try? await Task.sleep(nanoseconds: 1_800_000_000)
+                                        showCopiedPill = false
+                                    }
                                 }
                                 .buttonStyle(.borderedProminent)
                                 .controlSize(.small)
@@ -183,26 +188,35 @@ struct LabSafetyView: View {
                             .clipShape(Capsule())
                     }
 
-                    ForEach(engine.snapshots) { snap in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(snap.label)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(palette.inkPrimary)
-                                Text(tech
-                                     ? "\(snap.object_count) files · \(snap.pinned_shard_count) pinned shards"
-                                     : "\(snap.object_count) files")
-                                    .font(.system(size: 11, design: .monospaced))
-                                    .foregroundStyle(palette.inkSecondary)
+                    if !engine.snapshots.isEmpty {
+                        VStack(spacing: 0) {
+                            ForEach(Array(engine.snapshots.enumerated()), id: \.element.id) { idx, snap in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(snap.label)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(palette.inkPrimary)
+                                        Text(tech
+                                             ? "\(snap.object_count) files · \(snap.pinned_shard_count) pinned shards"
+                                             : "\(snap.object_count) files")
+                                            .font(.caption2.monospaced())
+                                            .foregroundStyle(palette.inkSecondary)
+                                    }
+                                    Spacer()
+                                    Button("Restore") {
+                                        HiveHaptics.light()
+                                        Task { await engine.restoreWormSnapshot(id: snap.snapshot_id) }
+                                    }
+                                    .buttonStyle(.bordered)
+                                    .controlSize(.small)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                if idx < engine.snapshots.count - 1 {
+                                    Divider().padding(.leading, 12)
+                                }
                             }
-                            Spacer()
-                            Button("Restore") {
-                                Task { await engine.restoreWormSnapshot(id: snap.snapshot_id) }
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
                         }
-                        .padding(10)
                         .background(palette.surfaceWell)
                         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
