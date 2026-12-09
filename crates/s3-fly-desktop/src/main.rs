@@ -258,15 +258,13 @@ impl S3FlyDesktopApp {
             return;
         }
         self.mode = mode;
-        if mode == UserMode::Everyday
+        if (mode == UserMode::Everyday
             && !matches!(
                 self.active_tab,
                 NavTab::Buckets | NavTab::Groups | NavTab::Settings
-            )
-        {
-            self.active_tab = NavTab::Buckets;
-        } else if mode == UserMode::Simple
-            && matches!(self.active_tab, NavTab::Immune | NavTab::Api)
+            ))
+            || (mode == UserMode::Simple
+                && matches!(self.active_tab, NavTab::Immune | NavTab::Api))
         {
             self.active_tab = NavTab::Buckets;
         }
@@ -1114,6 +1112,9 @@ impl S3FlyDesktopApp {
         if self.core.active_transfer().is_some() {
             return 0.85;
         }
+        if self.core.active_syncs().iter().any(|s| s.stage != "synced") {
+            return 0.72;
+        }
         match self.burst_until {
             Some(until) => {
                 let now = Instant::now();
@@ -1567,15 +1568,6 @@ impl S3FlyDesktopApp {
         cx.notify();
     }
 
-    pub(crate) fn action_hot_add_host(&mut self, cx: &mut Context<Self>) {
-        match self.core.hot_add_host() {
-            Ok(msg) => self.set_toast(msg, false),
-            Err(e) => self.set_toast(e, true),
-        }
-        self.refresh();
-        cx.notify();
-    }
-
     pub(crate) fn action_toggle_node(
         &mut self,
         node_id: &str,
@@ -1646,24 +1638,6 @@ impl S3FlyDesktopApp {
     // BitTorrent Swarm Group Actions
     // =========================================================================
 
-    pub(crate) fn action_create_group(&mut self, cx: &mut Context<Self>) {
-        match self.core.create_next_group() {
-            Ok(ov) => {
-                cx.write_to_clipboard(ClipboardItem::new_string(ov.magnet_uri.clone()));
-                self.set_toast(
-                    format!(
-                        "Created group '{}' & copied s3fly:// invite link to clipboard",
-                        ov.group.name
-                    ),
-                    false,
-                );
-            }
-            Err(e) => self.set_toast(e, true),
-        }
-        self.refresh();
-        cx.notify();
-    }
-
     pub(crate) fn action_join_group_from_clipboard(&mut self, cx: &mut Context<Self>) {
         let clip_text = cx
             .read_from_clipboard()
@@ -1680,27 +1654,6 @@ impl S3FlyDesktopApp {
         }
         let rx = self.core.spawn_join_group_magnet(trimmed);
         self.set_toast("Connecting to group peers & pulling BitTorrent metadata...", false);
-        cx.notify();
-        let entity = cx.entity().downgrade();
-        cx.spawn(async move |_, cx| {
-            if let Ok(res) = rx.await {
-                let _ = entity.update(cx, |this, cx| {
-                    match res {
-                        Ok(msg) => this.set_toast(msg, false),
-                        Err(e) => this.set_toast(e, true),
-                    }
-                    this.refresh();
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    #[allow(dead_code)]
-    pub(crate) fn action_add_group_device(&mut self, group_id: &str, cx: &mut Context<Self>) {
-        let rx = self.core.spawn_add_group_device(group_id.to_string());
-        self.set_toast("Connecting new device & syncing group pieces...", false);
         cx.notify();
         let entity = cx.entity().downgrade();
         cx.spawn(async move |_, cx| {
@@ -1789,11 +1742,13 @@ impl S3FlyDesktopApp {
             );
         }
 
-        // Centered Apple/Google Spotlight Search Pill
+        // Centered responsive Apple/Google Spotlight Search Pill
         let spotlight = div()
             .id("ev-spotlight-search")
             .cursor_pointer()
-            .w(px(360.0))
+            .flex_1()
+            .min_w_0()
+            .max_w(px(360.0))
             .px_4()
             .py(px(8.0))
             .rounded_full()
@@ -1811,12 +1766,16 @@ impl S3FlyDesktopApp {
             }))
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .text_xs()
                     .text_color(rgb(LIGHT_INK_MUTED))
                     .child("Search files, photos, and folders…"),
             )
             .child(
                 div()
+                    .flex_shrink_0()
                     .px(px(6.0))
                     .py(px(2.0))
                     .rounded(px(5.0))
@@ -1886,6 +1845,7 @@ impl S3FlyDesktopApp {
             .w_full()
             .h(px(58.0))
             .flex_shrink_0()
+            .overflow_hidden()
             .bg(rgb(LIGHT_SIDEBAR))
             .border_b_1()
             .border_color(rgba(LIGHT_RIM_SUBTLE))
@@ -2397,6 +2357,7 @@ impl S3FlyDesktopApp {
                     .flex()
                     .flex_col()
                     .flex_1()
+                    .min_w_0()
                     .min_h_0()
                     .overflow_y_scroll()
                     .p_3()
@@ -2464,11 +2425,13 @@ impl S3FlyDesktopApp {
     // =========================================================================
 
     fn render_top_chrome(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        // Centered Apple Spotlight Search Pill (same calm focal anchor as Everyday mode)
+        // Centered responsive Apple Spotlight Search Pill
         let spotlight = div()
             .id("top-search-trigger")
             .cursor_pointer()
-            .w(px(340.0))
+            .flex_1()
+            .min_w_0()
+            .max_w(px(340.0))
             .px_4()
             .py(px(7.0))
             .rounded_full()
@@ -2486,12 +2449,16 @@ impl S3FlyDesktopApp {
             }))
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .text_xs()
                     .text_color(rgb(INK_MUTED))
                     .child("Search files, spaces, or hives..."),
             )
             .child(
                 div()
+                    .flex_shrink_0()
                     .px(px(6.0))
                     .py(px(1.5))
                     .rounded(px(5.0))
@@ -2527,7 +2494,7 @@ impl S3FlyDesktopApp {
                     .py(px(5.0))
                     .rounded_full()
                     .bg(if act {
-                        rgb(SURFACE_CARD).into()
+                        rgb(SURFACE_CARD)
                     } else {
                         rgba(0x00000000)
                     })
@@ -3198,6 +3165,7 @@ impl S3FlyDesktopApp {
             .flex()
             .flex_col()
             .flex_1()
+            .min_w_0()
             .min_h_0()
             .overflow_y_scroll()
             .p_3()
@@ -3495,7 +3463,176 @@ impl S3FlyDesktopApp {
             .child(bottom_card)
     }
 
+    /// Compact non-blocking live transfer & shard burst-sync dock shown across all non-Files views
+    /// so drag-and-drop uploads, downloads, and background shard pushes always surface live feedback.
+    fn render_global_transfer_dock(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        if self.active_tab == NavTab::Buckets {
+            return None;
+        }
+        let transfer = self.core.active_transfer();
+        let in_flight_sync = self
+            .core
+            .active_syncs()
+            .into_iter()
+            .find(|s| s.stage != "synced");
+
+        let (title, detail, pct, accent) = if let Some(tp) = transfer {
+            (
+                tp.title,
+                tp.detail,
+                tp.fraction.clamp(0.0, 1.0),
+                ACCENT_BLUE,
+            )
+        } else if let Some(sp) = in_flight_sync {
+            let stage_lbl = if sp.stage == "rebalancing" {
+                "Optimizing durability placement...".to_string()
+            } else {
+                format!(
+                    "Burst-syncing {}/{} shards across Hive",
+                    sp.shards_pushed, sp.shards_total
+                )
+            };
+            (
+                sp.key,
+                stage_lbl,
+                f64::from(sp.fraction.clamp(0.0, 1.0)),
+                ACCENT_CYAN,
+            )
+        } else {
+            return None;
+        };
+
+        Some(
+            div()
+                .id("global-transfer-dock")
+                .cursor_pointer()
+                .flex_shrink_0()
+                .px_6()
+                .py_3()
+                .bg(rgb(SURFACE_CARD))
+                .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
+                .border_t_1()
+                .border_color(rgba(TINT_BLUE_BD))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.active_tab = NavTab::Buckets;
+                    this.refresh();
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .flex_1()
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .w(px(7.0))
+                                        .h(px(7.0))
+                                        .rounded_full()
+                                        .flex_shrink_0()
+                                        .bg(rgb(accent)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(INK_PRIMARY))
+                                        .child(format!("{title} · {detail}")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .flex_shrink_0()
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(rgb(accent))
+                                        .whitespace_nowrap()
+                                        .child(format!("{:.0}%", pct * 100.0)),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(rgb(INK_MUTED))
+                                        .whitespace_nowrap()
+                                        .child("View in Files →"),
+                                ),
+                        ),
+                )
+                .child(progress_meter(pct, accent))
+                .into_any_element(),
+        )
+    }
+
     fn render_status_bar(&self) -> impl IntoElement {
+        let live_transfer_lbl = if let Some(tp) = self.core.active_transfer() {
+            Some(format!("Transfer {:.0}%", tp.fraction.clamp(0.0, 1.0) * 100.0))
+        } else {
+            let active_cnt = self
+                .core
+                .active_syncs()
+                .iter()
+                .filter(|s| s.stage != "synced")
+                .count();
+            if active_cnt > 0 {
+                Some(format!("Syncing {active_cnt} object(s)"))
+            } else {
+                None
+            }
+        };
+
+        let mut right_meta = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap_3()
+            .flex_shrink_0();
+        if let Some(lbl) = live_transfer_lbl {
+            right_meta = right_meta.child(soft_chip(lbl, TINT_BLUE_BG, TINT_BLUE_BD, ACCENT_BLUE));
+        }
+        right_meta = right_meta.child(
+            div()
+                .text_xs()
+                .text_color(rgb(INK_MUTED))
+                .whitespace_nowrap()
+                .flex_shrink_0()
+                .child(if self.is_everyday() {
+                    format!(
+                        "Encrypted & backed up across {} device{}",
+                        self.status.alive_nodes,
+                        if self.status.alive_nodes == 1 { "" } else { "s" }
+                    )
+                } else if self.is_tech() {
+                    format!(
+                        "p99 {:.2}ms  ·  {} heals  ·  Metal 3D",
+                        self.status.latency.p99_ms, self.status.total_heals
+                    )
+                } else {
+                    "S3-Hive  ·  Encrypted & Self-Healing".to_string()
+                }),
+        );
+
         div()
             .h(px(32.0))
             .flex_shrink_0()
@@ -3542,27 +3679,7 @@ impl S3FlyDesktopApp {
                             .child(self.toast_message.clone()),
                     ),
             )
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(INK_MUTED))
-                    .whitespace_nowrap()
-                    .flex_shrink_0()
-                    .child(if self.is_everyday() {
-                        format!(
-                            "Encrypted & backed up across {} device{}",
-                            self.status.alive_nodes,
-                            if self.status.alive_nodes == 1 { "" } else { "s" }
-                        )
-                    } else if self.is_tech() {
-                        format!(
-                            "p99 {:.2}ms  ·  {} heals  ·  Metal 3D",
-                            self.status.latency.p99_ms, self.status.total_heals
-                        )
-                    } else {
-                        "S3-Hive  ·  Encrypted & Self-Healing".to_string()
-                    }),
-            )
+            .child(right_meta)
     }
 
     /// Floating Cmd+K Global Search Window Overlay (searches readable Files, Folders, Spaces & Groups!)
@@ -3585,6 +3702,7 @@ impl S3FlyDesktopApp {
             .flex()
             .flex_col()
             .flex_1()
+            .min_w_0()
             .min_h_0()
             .overflow_y_scroll()
             .p_3()
@@ -4046,19 +4164,16 @@ impl Render for S3FlyDesktopApp {
             .min_w_0()
             .min_h_0()
             .child(stage);
+        if let Some(dock) = self.render_global_transfer_dock(cx) {
+            main_col = main_col.child(dock);
+        }
         if self.is_tech() {
             main_col = main_col.child(self.render_status_bar());
         } else if !self.toast_message.is_empty() {
-            let toast_bg = if ev {
-                if self.toast_is_error {
-                    APPLE_RED_TINT
-                } else {
-                    LIGHT_CARD
-                }
-            } else if self.toast_is_error {
-                TINT_RED_BG
+            let toast_bg = if self.toast_is_error {
+                rgba(if ev { APPLE_RED_TINT } else { TINT_RED_BG })
             } else {
-                SURFACE_CARD
+                rgb(if ev { LIGHT_CARD } else { SURFACE_CARD })
             };
             let toast_fg = if self.toast_is_error {
                 if ev { APPLE_RED } else { ACCENT_ROSE }
@@ -4067,21 +4182,26 @@ impl Render for S3FlyDesktopApp {
             } else {
                 INK_PRIMARY
             };
-            let toast_bd = if ev {
-                if self.toast_is_error { APPLE_RED } else { LIGHT_RIM }
-            } else if self.toast_is_error {
-                TINT_RED_BD
+            let toast_dot = if self.toast_is_error {
+                if ev { APPLE_RED } else { ACCENT_ROSE }
+            } else if ev {
+                APPLE_GREEN
             } else {
-                RIM_SUBTLE
+                ACCENT_EMERALD
+            };
+            let toast_bd = if self.toast_is_error {
+                rgba(TINT_RED_BD)
+            } else {
+                rgba(if ev { LIGHT_RIM } else { RIM_SUBTLE })
             };
             main_col = main_col.child(
                 div()
                     .flex_shrink_0()
                     .px_6()
                     .py_2()
-                    .bg(rgba(toast_bg))
+                    .bg(toast_bg)
                     .border_t_1()
-                    .border_color(rgba(toast_bd))
+                    .border_color(toast_bd)
                     .flex()
                     .flex_row()
                     .items_center()
@@ -4089,22 +4209,42 @@ impl Render for S3FlyDesktopApp {
                     .gap_3()
                     .child(
                         div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
                             .flex_1()
                             .min_w_0()
-                            .truncate()
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(rgb(toast_fg))
-                            .child(self.toast_message.clone()),
+                            .child(
+                                div()
+                                    .w(px(6.0))
+                                    .h(px(6.0))
+                                    .rounded_full()
+                                    .flex_shrink_0()
+                                    .bg(rgb(toast_dot)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(rgb(toast_fg))
+                                    .child(self.toast_message.clone()),
+                            ),
                     )
                     .child(
                         div()
                             .id("toast-dismiss")
                             .cursor_pointer()
+                            .flex_shrink_0()
                             .px_2()
                             .py(px(2.0))
                             .rounded(px(6.0))
+                            .hover(|s| s.bg(rgba(GLASS_BTN_BG)))
                             .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(rgb(toast_fg))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.toast_message.clear();
