@@ -9,8 +9,27 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use uuid::Uuid;
+
+static CONFLICT_SEQ: AtomicU64 = AtomicU64::new(1);
+
+fn expand_user_path(path: PathBuf) -> PathBuf {
+    let raw = path.to_string_lossy();
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(PathBuf::from);
+    if let Some(h) = home {
+        if raw == "~" {
+            return h;
+        }
+        if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+            return h.join(rest);
+        }
+    }
+    path
+}
 
 fn default_true() -> bool {
     true
@@ -126,6 +145,7 @@ impl FolderSyncManager {
         prefix: String,
         scope: StorageVisibility,
     ) -> Result<FolderSyncRule> {
+        let local_path = expand_user_path(local_path);
         fs::create_dir_all(&local_path)?;
         let clean_prefix = prefix.trim().trim_matches('/').to_string();
         let id = format!("sync-{}", &Uuid::new_v4().to_string()[..8]);
@@ -393,10 +413,14 @@ impl FolderSyncManager {
                             }
                         }
                     } else {
-                        // Clean local delete -> propagate to Hive
-                        let _ = hive.delete_object(&rule.bucket, r_key, None, "folder-sync");
-                        next_ledger.remove(&rel);
-                        report.deleted_remote += 1;
+                        // Clean local delete -> propagate to Hive (only drop from ledger once delete succeeds)
+                        if hive
+                            .delete_object(&rule.bucket, r_key, None, "folder-sync")
+                            .is_ok()
+                        {
+                            next_ledger.remove(&rel);
+                            report.deleted_remote += 1;
+                        }
                     }
                 }
 
@@ -759,11 +783,25 @@ pub(crate) fn make_conflict_path(orig: &Path, node_id: &str) -> PathBuf {
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "file".to_string());
-    let name = match orig.extension().map(|e| e.to_string_lossy().to_string()) {
-        Some(ext) if !ext.is_empty() => format!("{stem}.sync-conflict-{tag}.{ext}"),
-        _ => format!("{stem}.sync-conflict-{tag}"),
+    let ext = orig.extension().map(|e| e.to_string_lossy().to_string());
+    let format_name = |suffix: &str| match ext.as_deref() {
+        Some(e) if !e.is_empty() => format!("{stem}.sync-conflict-{tag}{suffix}.{e}"),
+        _ => format!("{stem}.sync-conflict-{tag}{suffix}"),
     };
-    orig.with_file_name(name)
+    let base = orig.with_file_name(format_name(""));
+    match fs::metadata(&base) {
+        Err(_) => return base,
+        Ok(meta) if meta.is_dir() || meta.permissions().readonly() => return base,
+        Ok(_) => {}
+    }
+    let ts = Utc::now().format("%Y%m%dT%H%M%SZ");
+    loop {
+        let seq = CONFLICT_SEQ.fetch_add(1, Ordering::Relaxed);
+        let cand = orig.with_file_name(format_name(&format!("-{ts}-{seq}")));
+        if !cand.exists() {
+            return cand;
+        }
+    }
 }
 
 fn guess_content_type(path: &str) -> String {

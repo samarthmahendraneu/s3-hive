@@ -35,6 +35,7 @@ jobs:
           -p s3-fly-swarm
           -p s3-fly-sim
           -p s3-fly-server
+          -p s3-hive
 
   mobile-ffi-tests:
     name: Mobile FFI & Platform Sanity
