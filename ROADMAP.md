@@ -18,9 +18,9 @@ This living roadmap tracks upcoming engineering, UI/UX, packaging, and community
 - [ ] Add `rustfmt` and `clippy` checks to `.github/workflows/pull-request.yml` (or verify zero warnings cleanly).
 
 ### 2. UI/UX Design & Visual Polish (Web PWA + GPUI Desktop + Docs Site)
-- [ ] Audit `crates/s3-fly-server/src/web_ui.html` for responsive mobile/tablet breakpoints, keyboard navigation/focus states, and Everyday vs. Standard vs. Pro mode clarity.
-- [ ] Audit `crates/s3-fly-desktop` (`everyday_views.rs`, `views.rs`, `hive_canvas.rs`) against [docs/DESIGN_LANGUAGE.md](docs/DESIGN_LANGUAGE.md) for layout overflow safety (`min_w_0()`), contrast, and live transfer feedback.
-- [ ] Keep `docs/index.html` GitHub Pages landing page metrics, install snippets, and visual previews aligned with the latest release (`v0.1.2+`).
+- [x] Audit and refine `crates/s3-fly-server/src/web_ui.html` for restrained real-world visual craft (Linear/Finder/Stripe architectural `8px` controls, quiet neutral drop surface, ghost hover row actions, calm 3-lane switcher, dark-mode token consistency), responsive mobile/tablet breakpoints (scrollable nav pill, iconified PWA bottom bar), `:focus-visible` keyboard focus rings, and 66 ARIA/dialog/live-region semantics.
+- [ ] Audit `crates/s3-fly-desktop` (`everyday_views.rs`, `views.rs`, `hive_canvas.rs`) against [docs/DESIGN_LANGUAGE.md](docs/DESIGN_LANGUAGE.md) for contrast, dead-code cleanup, and live transfer feedback.
+- [x] Sync `docs/index.html` GitHub Pages landing page release badge (`v0.1.2`) and crate count (`11` pure-Rust crates) with the latest release.
 
 ### 3. S3 Compatibility & Storage Hardening
 - [x] Expand S3 edge-case handling & test coverage in `crates/s3-fly-core/src/crypto.rs`, `crates/s3-fly-server/src/router.rs`, and `crates/s3-fly-server/tests/s3_api.rs` (RFC 9110 `If-Match`/`If-None-Match`/`If-Modified-Since`/`If-Unmodified-Since` on `GET`/`HEAD` in O(1), conditional `PUT` writes, `If-Range`, `416` with `Content-Range: bytes */<size>`, multipart `ListParts`/`AbortMultipartUpload`, and presigned URL `X-Amz-Expires`/scope/method edge cases).
