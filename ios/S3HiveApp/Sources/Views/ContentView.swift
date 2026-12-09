@@ -31,38 +31,57 @@ struct ContentView: View {
                                 .lineLimit(2)
                             Spacer()
                             Button {
-                                engine.errorBanner = nil
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    engine.errorBanner = nil
+                                }
                             } label: {
                                 Image(systemName: "xmark")
                                     .font(.caption2.weight(.bold))
                                     .foregroundStyle(palette.inkSecondary)
+                                    .frame(width: 28, height: 28)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("Dismiss error")
                         }
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(palette.statusOffline.opacity(0.12))
+                        .padding(.vertical, 7)
+                        .background(palette.statusOfflineTint)
+                        .transition(.move(edge: .top).combined(with: .opacity))
                     } else if !engine.statusBanner.isEmpty && engine.statusBanner != "Embedded Pure-Rust S3-Hive Engine Active" {
                         HStack(spacing: 8) {
-                            Image(systemName: "info.circle.fill")
-                                .foregroundStyle(palette.accentPrimary)
+                            Image(systemName: "checkmark.circle.fill")
+                                .foregroundStyle(palette.statusOnline)
                             Text(engine.statusBanner)
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(palette.inkPrimary)
                                 .lineLimit(2)
                             Spacer()
                             Button {
-                                engine.statusBanner = ""
+                                withAnimation(.easeOut(duration: 0.2)) {
+                                    engine.statusBanner = ""
+                                }
                             } label: {
                                 Image(systemName: "xmark")
                                     .font(.caption2.weight(.bold))
                                     .foregroundStyle(palette.inkSecondary)
+                                    .frame(width: 28, height: 28)
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel("Dismiss notification")
                         }
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 7)
+                        .padding(.vertical, 6)
                         .background(palette.surfaceWell)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .task(id: engine.statusBanner) {
+                            let current = engine.statusBanner
+                            try? await Task.sleep(nanoseconds: 3_600_000_000)
+                            if engine.statusBanner == current {
+                                withAnimation(.easeOut(duration: 0.25)) {
+                                    engine.statusBanner = ""
+                                }
+                            }
+                        }
                     }
 
                     TabView(selection: $selectedTab) {
