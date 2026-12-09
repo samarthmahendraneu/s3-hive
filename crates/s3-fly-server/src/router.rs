@@ -11,8 +11,8 @@ use axum::{Json, Router};
 use chrono::Utc;
 use percent_encoding::percent_decode_str;
 use s3_fly_core::crypto::{
-    blake3_hex, generate_presigned_url, generate_presigned_url_with_params, sha256_hex,
-    verify_presigned_query, verify_sigv4_header,
+    blake3_hex, canonical_s3_query, generate_presigned_url, generate_presigned_url_with_params,
+    sha256_hex, verify_presigned_query, verify_sigv4_header,
 };
 use s3_fly_core::{
     DeviceClass, DeviceProfile, EncryptionConfig, S3FlyError, StorageVisibility, VersioningState,
@@ -395,11 +395,11 @@ fn check_immune_and_presign(
                 }
                 actual_sha.as_str()
             };
-            let canonical_query = uri.query().unwrap_or("");
+            let canonical_query = canonical_s3_query(query);
             if let Err(e) = verify_sigv4_header(
                 method.as_str(),
                 uri.path(),
-                canonical_query,
+                &canonical_query,
                 &hdr_map,
                 payload_hash,
                 auth_hdr,
@@ -468,6 +468,10 @@ async fn s3_bucket_dispatch(
         return resp;
     }
     let resource = format!("/{bucket}");
+    let body = match decode_aws_chunked_if_needed(&headers, body) {
+        Ok(decoded) => decoded,
+        Err(e) => return s3_err_response(e, &resource),
+    };
 
     // Sub-resources: versioning, encryption, lifecycle, tagging, policy, cors, versions, uploads, delete
     if query.contains_key("versioning") {
@@ -627,6 +631,13 @@ async fn s3_bucket_dispatch(
         };
     }
 
+    if query.contains_key("location") && method == Method::GET {
+        return match state.hive.get_bucket(&bucket) {
+            Ok(cfg) => xml_ok(xml::bucket_location_xml(&cfg.region)),
+            Err(e) => s3_err_response(e, &resource),
+        };
+    }
+
     if query.contains_key("versions") && method == Method::GET {
         let prefix = query.get("prefix").map(String::as_str).unwrap_or("");
         return match state.hive.list_object_versions(&bucket, prefix) {
@@ -715,6 +726,10 @@ async fn s3_object_dispatch(
         return resp;
     }
     let resource = format!("/{bucket}/{key}");
+    let body = match decode_aws_chunked_if_needed(&headers, body) {
+        Ok(decoded) => decoded,
+        Err(e) => return s3_err_response(e, &resource),
+    };
     let version_id = query.get("versionId").map(String::as_str);
 
     // Object Tagging sub-resource
@@ -1071,6 +1086,113 @@ fn insert_header(map: &mut HeaderMap, name: &str, value: &str) {
     ) {
         map.insert(hn, hv);
     }
+}
+
+fn is_aws_chunked_request(headers: &HeaderMap) -> bool {
+    let streaming_sha = headers
+        .get("x-amz-content-sha256")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim().starts_with("STREAMING-"));
+    let aws_chunked_enc = headers
+        .get("content-encoding")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|enc| {
+            enc.split(',')
+                .map(str::trim)
+                .any(|tok| tok.eq_ignore_ascii_case("aws-chunked"))
+        });
+    streaming_sha || aws_chunked_enc
+}
+
+/// Decodes AWS SigV4 streaming (`aws-chunked`) request bodies so clients like
+/// `restic` (`minio-go`) and AWS SDK v2 store clean object bytes rather than
+/// raw chunk framing.
+fn decode_aws_chunked_if_needed(headers: &HeaderMap, body: Bytes) -> s3_fly_core::Result<Bytes> {
+    if !is_aws_chunked_request(headers) {
+        return Ok(body);
+    }
+
+    let expected_len = match headers.get("x-amz-decoded-content-length") {
+        Some(v) => {
+            let s = v.to_str().map_err(|_| {
+                S3FlyError::InvalidArgument("non-UTF-8 x-amz-decoded-content-length".into())
+            })?;
+            Some(s.trim().parse::<usize>().map_err(|_| {
+                S3FlyError::InvalidArgument(format!("invalid x-amz-decoded-content-length '{s}'"))
+            })?)
+        }
+        None => None,
+    };
+
+    if body.is_empty() {
+        return match expected_len {
+            Some(n) if n > 0 => Err(S3FlyError::InvalidArgument(
+                "empty aws-chunked body with non-zero x-amz-decoded-content-length".into(),
+            )),
+            _ => Ok(body),
+        };
+    }
+
+    let raw = body.as_ref();
+    let mut cursor = 0usize;
+    let mut out = Vec::with_capacity(expected_len.unwrap_or(raw.len()));
+    let mut saw_terminator = false;
+
+    while cursor < raw.len() {
+        let Some(crlf_rel) = raw[cursor..].windows(2).position(|w| w == b"\r\n") else {
+            return Err(S3FlyError::InvalidArgument(
+                "malformed aws-chunked frame: missing CRLF header terminator".into(),
+            ));
+        };
+        let header_line = std::str::from_utf8(&raw[cursor..cursor + crlf_rel]).map_err(|_| {
+            S3FlyError::InvalidArgument("non-UTF-8 aws-chunked header line".into())
+        })?;
+        let size_hex = header_line.split(';').next().unwrap_or("").trim();
+        let chunk_size = usize::from_str_radix(size_hex, 16).map_err(|_| {
+            S3FlyError::InvalidArgument(format!("invalid aws-chunked chunk size '{size_hex}'"))
+        })?;
+        cursor += crlf_rel + 2;
+
+        if chunk_size == 0 {
+            saw_terminator = true;
+            break;
+        }
+
+        let Some(data_end) = cursor.checked_add(chunk_size) else {
+            return Err(S3FlyError::InvalidArgument(
+                "aws-chunked chunk size overflow".into(),
+            ));
+        };
+        let Some(after_crlf) = data_end.checked_add(2) else {
+            return Err(S3FlyError::InvalidArgument(
+                "aws-chunked chunk length overflow".into(),
+            ));
+        };
+        if after_crlf > raw.len() || &raw[data_end..after_crlf] != b"\r\n" {
+            return Err(S3FlyError::InvalidArgument(
+                "truncated aws-chunked data chunk or missing trailing CRLF".into(),
+            ));
+        }
+        out.extend_from_slice(&raw[cursor..data_end]);
+        cursor = after_crlf;
+    }
+
+    if !saw_terminator {
+        return Err(S3FlyError::InvalidArgument(
+            "truncated aws-chunked payload: missing zero-length terminating chunk".into(),
+        ));
+    }
+
+    if let Some(expected) = expected_len {
+        if out.len() != expected {
+            return Err(S3FlyError::InvalidArgument(format!(
+                "x-amz-decoded-content-length mismatch: expected {expected}, decoded {}",
+                out.len()
+            )));
+        }
+    }
+
+    Ok(Bytes::from(out))
 }
 
 fn parse_byte_range(header: &str, total_len: usize) -> s3_fly_core::Result<(usize, usize)> {
@@ -2478,6 +2600,7 @@ async fn fly_get_object(
     State(state): State<AppState>,
     headers: HeaderMap,
     Path((bucket, key)): Path<(String, String)>,
+    uri: Uri,
     Query(q): Query<PassQuery>,
 ) -> Response {
     let viewer = match resolve_ui_viewer(&state, &headers, q.pass.as_deref()) {
@@ -2485,16 +2608,76 @@ async fn fly_get_object(
         Err(resp) => return resp,
     };
     let clean_key = key.trim_start_matches('/');
+    let query = parse_query_map(&uri);
+
+    if let Some(range_hdr) = headers.get("range").and_then(|v| v.to_str().ok()) {
+        let head_meta = match state.hive.head_object(&bucket, clean_key, None) {
+            Ok(m) => m,
+            Err(e) => return s3_err_response(e, "/_fly/objects"),
+        };
+        let (start, end) = match parse_byte_range(range_hdr, head_meta.size as usize) {
+            Ok(r) => r,
+            Err(e) => return s3_err_response(e, "/_fly/objects"),
+        };
+        return match state
+            .hive
+            .get_object_range_for_viewer(
+                &bucket,
+                clean_key,
+                None,
+                start as u64,
+                end as u64,
+                &viewer,
+            )
+            .await
+        {
+            Ok((meta, slice, stripes_decoded)) => {
+                let mut resp_headers = build_object_headers(&meta);
+                insert_header(
+                    &mut resp_headers,
+                    "content-range",
+                    &format!("bytes {start}-{end}/{}", meta.size),
+                );
+                insert_header(&mut resp_headers, "content-length", &slice.len().to_string());
+                insert_header(
+                    &mut resp_headers,
+                    "x-hive-stripes-decoded",
+                    &stripes_decoded.to_string(),
+                );
+                if let Some(disp) = query.get("response-content-disposition") {
+                    insert_header(&mut resp_headers, "content-disposition", disp);
+                } else if query.contains_key("download") {
+                    let fname = clean_key.rsplit('/').next().unwrap_or(clean_key).replace('"', "");
+                    insert_header(
+                        &mut resp_headers,
+                        "content-disposition",
+                        &format!("attachment; filename=\"{fname}\""),
+                    );
+                }
+                (StatusCode::PARTIAL_CONTENT, resp_headers, slice).into_response()
+            }
+            Err(e) => s3_err_response(e, "/_fly/objects"),
+        };
+    }
+
     match state
         .hive
         .get_object_for_viewer(&bucket, clean_key, None, &viewer)
         .await
     {
         Ok((meta, data)) => {
-            let mut resp_headers = HeaderMap::new();
-            insert_header(&mut resp_headers, "content-type", &meta.content_type);
-            insert_header(&mut resp_headers, "etag", &meta.etag);
-            insert_header(&mut resp_headers, "x-amz-version-id", &meta.version_id);
+            let mut resp_headers = build_object_headers(&meta);
+            insert_header(&mut resp_headers, "content-length", &data.len().to_string());
+            if let Some(disp) = query.get("response-content-disposition") {
+                insert_header(&mut resp_headers, "content-disposition", disp);
+            } else if query.contains_key("download") {
+                let fname = clean_key.rsplit('/').next().unwrap_or(clean_key).replace('"', "");
+                insert_header(
+                    &mut resp_headers,
+                    "content-disposition",
+                    &format!("attachment; filename=\"{fname}\""),
+                );
+            }
             (StatusCode::OK, resp_headers, data).into_response()
         }
         Err(e) => s3_err_response(e, "/_fly/objects"),
@@ -2842,5 +3025,111 @@ async fn fly_v3_lab_run(
     match report {
         Ok(r) => (StatusCode::OK, Json(r)).into_response(),
         Err(e) => s3_err_response(e, "/_fly/v3/lab/run"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decodes_single_chunk_streaming_sigv4_json_payload() {
+        let json = br#"{"created":"2026-12-07T00:00:00Z","username":"restic","data":"secret"}"#;
+        let wire = format!(
+            "{:x};chunk-signature={}\r\n{}\r\n0;chunk-signature={}\r\n\r\n",
+            json.len(),
+            "a".repeat(64),
+            std::str::from_utf8(json).unwrap(),
+            "b".repeat(64)
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-amz-content-sha256",
+            HeaderValue::from_static("STREAMING-AWS4-HMAC-SHA256-PAYLOAD"),
+        );
+        headers.insert(
+            "x-amz-decoded-content-length",
+            HeaderValue::from_str(&json.len().to_string()).unwrap(),
+        );
+
+        let decoded = decode_aws_chunked_if_needed(&headers, Bytes::from(wire)).unwrap();
+        assert_eq!(decoded.as_ref(), json);
+    }
+
+    #[test]
+    fn decodes_multi_chunk_unsigned_trailer_with_content_encoding() {
+        let p1 = b"first part ";
+        let p2 = b"second part!";
+        let expected_len = p1.len() + p2.len();
+        let mut wire = Vec::new();
+        wire.extend_from_slice(format!("{:x}\r\n", p1.len()).as_bytes());
+        wire.extend_from_slice(p1);
+        wire.extend_from_slice(b"\r\n");
+        wire.extend_from_slice(format!("{:x}\r\n", p2.len()).as_bytes());
+        wire.extend_from_slice(p2);
+        wire.extend_from_slice(b"\r\n0\r\nx-amz-checksum-crc32:AAAAAA==\r\n\r\n");
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-amz-content-sha256",
+            HeaderValue::from_static("STREAMING-UNSIGNED-PAYLOAD-TRAILER"),
+        );
+        headers.insert("content-encoding", HeaderValue::from_static("aws-chunked"));
+        headers.insert(
+            "x-amz-decoded-content-length",
+            HeaderValue::from_str(&expected_len.to_string()).unwrap(),
+        );
+
+        let decoded = decode_aws_chunked_if_needed(&headers, Bytes::from(wire)).unwrap();
+        assert_eq!(decoded.as_ref(), b"first part second part!");
+    }
+
+    #[test]
+    fn decodes_empty_aws_chunked_payload() {
+        let wire = format!("0;chunk-signature={}\r\n\r\n", "0".repeat(64));
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-amz-content-sha256",
+            HeaderValue::from_static("STREAMING-AWS4-HMAC-SHA256-PAYLOAD"),
+        );
+        headers.insert("x-amz-decoded-content-length", HeaderValue::from_static("0"));
+
+        let decoded = decode_aws_chunked_if_needed(&headers, Bytes::from(wire)).unwrap();
+        assert!(decoded.is_empty());
+    }
+
+    #[test]
+    fn rejects_truncated_or_length_mismatched_aws_chunked_payload() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-amz-content-sha256",
+            HeaderValue::from_static("STREAMING-AWS4-HMAC-SHA256-PAYLOAD"),
+        );
+        headers.insert(
+            "x-amz-decoded-content-length",
+            HeaderValue::from_static("10"),
+        );
+
+        // Truncated chunk (claims 10 bytes, provides 4)
+        let truncated = Bytes::from_static(b"a;chunk-signature=deadbeef\r\nabcd\r\n0\r\n\r\n");
+        assert!(matches!(
+            decode_aws_chunked_if_needed(&headers, truncated),
+            Err(S3FlyError::InvalidArgument(_))
+        ));
+
+        // Valid framing of 4 bytes, mismatched decoded length header (expects 10)
+        let mismatched = Bytes::from_static(b"4;chunk-signature=deadbeef\r\nabcd\r\n0\r\n\r\n");
+        assert!(matches!(
+            decode_aws_chunked_if_needed(&headers, mismatched),
+            Err(S3FlyError::InvalidArgument(_))
+        ));
+    }
+
+    #[test]
+    fn passes_through_normal_non_chunked_payload() {
+        let headers = HeaderMap::new();
+        let body = Bytes::from_static(b"4;not-aws-chunked\r\nhello");
+        let decoded = decode_aws_chunked_if_needed(&headers, body.clone()).unwrap();
+        assert_eq!(decoded, body);
     }
 }

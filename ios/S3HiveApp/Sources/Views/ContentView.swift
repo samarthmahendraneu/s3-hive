@@ -21,6 +21,50 @@ struct ContentView: View {
                         onOpenStatusSheet: { showStatusSheet = true }
                     )
 
+                    if let err = engine.errorBanner, !err.isEmpty {
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .foregroundStyle(palette.statusOffline)
+                            Text(err)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(palette.statusOffline)
+                                .lineLimit(2)
+                            Spacer()
+                            Button {
+                                engine.errorBanner = nil
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(palette.inkSecondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(palette.statusOffline.opacity(0.12))
+                    } else if !engine.statusBanner.isEmpty && engine.statusBanner != "Embedded Pure-Rust S3-Hive Engine Active" {
+                        HStack(spacing: 8) {
+                            Image(systemName: "info.circle.fill")
+                                .foregroundStyle(palette.accentPrimary)
+                            Text(engine.statusBanner)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(palette.inkPrimary)
+                                .lineLimit(2)
+                            Spacer()
+                            Button {
+                                engine.statusBanner = ""
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(palette.inkSecondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
+                        .background(palette.surfaceWell)
+                    }
+
                     TabView(selection: $selectedTab) {
                         DriveView()
                             .tag(0)
