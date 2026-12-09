@@ -2011,3 +2011,534 @@ async fn aws_chunked_streaming_sigv4_put_stores_decoded_payload_for_restic_and_s
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test]
+async fn s3_conditional_headers_ranges_multipart_and_presign_edge_cases() {
+    use chrono::Duration;
+    use s3_fly_core::crypto::generate_presigned_url;
+
+    // 1. Open-auth loopback server for conditional GET/HEAD/PUT, byte-range, and multipart edge cases
+    let (base, dir) = spawn_test_server(9, "bee-compat-01").await;
+    let client = Client::new();
+
+    assert_eq!(
+        client
+            .put(format!("{base}/compat"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+
+    let payload = "0123456789abcdefghijklmnopqrstuvwxyz"; // 36 bytes
+    let put_r = client
+        .put(format!("{base}/compat/sample.txt"))
+        .header("content-type", "text/plain")
+        .body(payload)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put_r.status(), 200);
+    let etag = put_r
+        .headers()
+        .get("etag")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let bare_etag = etag.trim_matches('"').to_string();
+
+    // HEAD returns ETag & Last-Modified
+    let head_r = client
+        .head(format!("{base}/compat/sample.txt"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(head_r.status(), 200);
+    let last_mod = head_r
+        .headers()
+        .get("last-modified")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let past_http_date = (Utc::now() - Duration::hours(2))
+        .format("%a, %d %b %Y %H:%M:%S GMT")
+        .to_string();
+    let future_http_date = (Utc::now() + Duration::hours(2))
+        .format("%a, %d %b %Y %H:%M:%S GMT")
+        .to_string();
+
+    // --- Conditional GET & HEAD ---
+    // If-None-Match exact, weak, comma-list, and wildcard -> 304 Not Modified (empty body + ETag)
+    for inm in [
+        etag.as_str(),
+        &format!("W/\"{bare_etag}\""),
+        &format!("\"other\", {etag}"),
+        "*",
+    ] {
+        let r = client
+            .get(format!("{base}/compat/sample.txt"))
+            .header("if-none-match", inm)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 304, "GET If-None-Match={inm}");
+        assert_eq!(r.headers().get("etag").unwrap().to_str().unwrap(), etag);
+        assert!(r.bytes().await.unwrap().is_empty());
+
+        let hr = client
+            .head(format!("{base}/compat/sample.txt"))
+            .header("if-none-match", inm)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(hr.status(), 304, "HEAD If-None-Match={inm}");
+    }
+
+    // If-None-Match non-matching -> 200 OK (and overrides If-Modified-Since per RFC 9110)
+    let r = client
+        .get(format!("{base}/compat/sample.txt"))
+        .header("if-none-match", "\"stale-etag\"")
+        .header("if-modified-since", &future_http_date)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.text().await.unwrap(), payload);
+
+    // If-Modified-Since (without If-None-Match): >= Last-Modified -> 304, older -> 200
+    let r = client
+        .get(format!("{base}/compat/sample.txt"))
+        .header("if-modified-since", &last_mod)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 304);
+    let r = client
+        .get(format!("{base}/compat/sample.txt"))
+        .header("if-modified-since", &past_http_date)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+
+    // If-Match: matching strong ETag / list / * -> 200; mismatch or weak ETag -> 412
+    for im in [etag.as_str(), &format!("\"nope\", {etag}"), "*"] {
+        let r = client
+            .get(format!("{base}/compat/sample.txt"))
+            .header("if-match", im)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 200, "GET If-Match={im}");
+    }
+    for bad_im in ["\"wrong-etag\"", &format!("W/\"{bare_etag}\"")] {
+        let r = client
+            .get(format!("{base}/compat/sample.txt"))
+            .header("if-match", bad_im)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 412, "GET bad If-Match={bad_im}");
+        let body = r.text().await.unwrap();
+        assert!(body.contains("<Code>PreconditionFailed</Code>"));
+
+        let hr = client
+            .head(format!("{base}/compat/sample.txt"))
+            .header("if-match", bad_im)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(hr.status(), 412, "HEAD bad If-Match={bad_im}");
+    }
+
+    // If-Unmodified-Since: older date -> 412; future date -> 200; ignored when If-Match succeeds
+    let r = client
+        .get(format!("{base}/compat/sample.txt"))
+        .header("if-unmodified-since", &past_http_date)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 412);
+    let r = client
+        .get(format!("{base}/compat/sample.txt"))
+        .header("if-unmodified-since", &future_http_date)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    let r = client
+        .get(format!("{base}/compat/sample.txt"))
+        .header("if-match", &etag)
+        .header("if-unmodified-since", &past_http_date)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+
+    // --- Conditional PUT (AWS S3 Conditional Writes) ---
+    // If-None-Match: * succeeds for a brand-new key, then rejects overwriting it with 412
+    let first_put = client
+        .put(format!("{base}/compat/lock.json"))
+        .header("if-none-match", "*")
+        .body("{\"v\":1}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(first_put.status(), 200);
+    let lock_etag = first_put
+        .headers()
+        .get("etag")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+
+    let dup_put = client
+        .put(format!("{base}/compat/lock.json"))
+        .header("if-none-match", "*")
+        .body("{\"v\":2}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(dup_put.status(), 412);
+    assert!(dup_put
+        .text()
+        .await
+        .unwrap()
+        .contains("<Code>PreconditionFailed</Code>"));
+
+    // If-Match on PUT: missing key -> 404, stale ETag -> 412, current ETag -> 200
+    let missing_cas = client
+        .put(format!("{base}/compat/does-not-exist.json"))
+        .header("if-match", &lock_etag)
+        .body("x")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing_cas.status(), 404);
+
+    let stale_cas = client
+        .put(format!("{base}/compat/lock.json"))
+        .header("if-match", "\"stale-etag\"")
+        .body("{\"v\":2}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stale_cas.status(), 412);
+
+    let ok_cas = client
+        .put(format!("{base}/compat/lock.json"))
+        .header("if-match", &lock_etag)
+        .body("{\"v\":2}")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(ok_cas.status(), 200);
+    assert_eq!(
+        client
+            .get(format!("{base}/compat/lock.json"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+        "{\"v\":2}"
+    );
+
+    // --- Byte-Range Edge Cases + If-Range + 416 Content-Range ---
+    // Open-ended range
+    let r = client
+        .get(format!("{base}/compat/sample.txt"))
+        .header("range", "bytes=30-")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 206);
+    assert_eq!(
+        r.headers().get("content-range").unwrap().to_str().unwrap(),
+        "bytes 30-35/36"
+    );
+    assert_eq!(r.text().await.unwrap(), "uvwxyz");
+
+    // Suffix range & oversized suffix range
+    let r = client
+        .get(format!("{base}/compat/sample.txt"))
+        .header("range", "bytes=-4")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 206);
+    assert_eq!(r.text().await.unwrap(), "wxyz");
+
+    let r = client
+        .get(format!("{base}/compat/sample.txt"))
+        .header("range", "bytes=-9999")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 206);
+    assert_eq!(
+        r.headers().get("content-range").unwrap().to_str().unwrap(),
+        "bytes 0-35/36"
+    );
+    assert_eq!(r.text().await.unwrap(), payload);
+
+    // Clamped end beyond EOF
+    let r = client
+        .get(format!("{base}/compat/sample.txt"))
+        .header("range", "bytes=32-9999")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 206);
+    assert_eq!(r.text().await.unwrap(), "wxyz");
+
+    // Unsatisfiable ranges -> 416 with RFC 9110 `Content-Range: bytes */36`
+    for bad_range in ["bytes=999-1000", "bytes=10-5", "bytes=-0"] {
+        let r = client
+            .get(format!("{base}/compat/sample.txt"))
+            .header("range", bad_range)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(r.status(), 416, "range={bad_range}");
+        assert_eq!(
+            r.headers().get("content-range").unwrap().to_str().unwrap(),
+            "bytes */36"
+        );
+    }
+
+    // Range on 0-byte empty object -> 416 with `Content-Range: bytes */0`
+    assert_eq!(
+        client
+            .put(format!("{base}/compat/empty.bin"))
+            .body("")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    let r = client
+        .get(format!("{base}/compat/empty.bin"))
+        .header("range", "bytes=0-0")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 416);
+    assert_eq!(
+        r.headers().get("content-range").unwrap().to_str().unwrap(),
+        "bytes */0"
+    );
+
+    // Range + Conditional headers & If-Range
+    let r = client
+        .get(format!("{base}/compat/sample.txt"))
+        .header("range", "bytes=0-3")
+        .header("if-none-match", &etag)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 304);
+
+    let r = client
+        .get(format!("{base}/compat/sample.txt"))
+        .header("range", "bytes=0-3")
+        .header("if-range", &etag)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 206);
+    assert_eq!(r.text().await.unwrap(), "0123");
+
+    let r = client
+        .get(format!("{base}/compat/sample.txt"))
+        .header("range", "bytes=0-3")
+        .header("if-range", "\"stale-etag\"")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.text().await.unwrap(), payload);
+
+    // --- Multipart ListParts & AbortMultipartUpload ---
+    let init_xml = client
+        .post(format!("{base}/compat/aborted.bin?uploads"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let uid = init_xml
+        .split("<UploadId>")
+        .nth(1)
+        .unwrap()
+        .split("</UploadId>")
+        .next()
+        .unwrap()
+        .to_string();
+
+    let p1 = client
+        .put(format!("{base}/compat/aborted.bin?partNumber=1&uploadId={uid}"))
+        .body("chunk-alpha")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(p1.status(), 200);
+    let p2 = client
+        .put(format!("{base}/compat/aborted.bin?partNumber=2&uploadId={uid}"))
+        .body("chunk-beta!")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(p2.status(), 200);
+
+    let list_parts_resp = client
+        .get(format!("{base}/compat/aborted.bin?uploadId={uid}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(list_parts_resp.status(), 200);
+    let list_parts_xml = list_parts_resp.text().await.unwrap();
+    assert!(list_parts_xml.contains("<ListPartsResult"));
+    assert!(list_parts_xml.contains("<PartNumber>1</PartNumber>"));
+    assert!(list_parts_xml.contains("<PartNumber>2</PartNumber>"));
+
+    let abort_resp = client
+        .delete(format!("{base}/compat/aborted.bin?uploadId={uid}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(abort_resp.status(), 204);
+
+    // After abort, ListParts and UploadPart must return 404 NoSuchUpload
+    let after_abort_list = client
+        .get(format!("{base}/compat/aborted.bin?uploadId={uid}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(after_abort_list.status(), 404);
+    assert!(after_abort_list
+        .text()
+        .await
+        .unwrap()
+        .contains("<Code>NoSuchUpload</Code>"));
+
+    let after_abort_part = client
+        .put(format!("{base}/compat/aborted.bin?partNumber=3&uploadId={uid}"))
+        .body("late")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(after_abort_part.status(), 404);
+
+    // --- Presigned URL Edge Cases (Strict Auth Server) ---
+    let dir_auth = std::env::temp_dir().join(format!("s3-fly-presign-edge-{}", Uuid::new_v4()));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let endpoint = format!("http://{addr}");
+    let creds = SigV4Credentials {
+        access_key: "PRESIGNEDGEKEY".into(),
+        secret_key: "PRESIGNEDGESECRET999".into(),
+        region: "us-east-1".into(),
+    };
+    let hive_auth = HiveOrganism::boot(
+        &dir_auth,
+        "bee-presign-edge",
+        addr.to_string(),
+        "az-alpha",
+        9,
+        "presign-edge-secret",
+        creds.clone(),
+    )
+    .unwrap();
+    hive_auth.create_bucket("shared").unwrap();
+    hive_auth
+        .put_object(
+            "shared",
+            "doc.txt",
+            axum::body::Bytes::from_static(b"presigned-ok"),
+            "text/plain".into(),
+            std::collections::BTreeMap::new(),
+            None,
+        )
+        .await
+        .unwrap();
+    let app_auth = build_router(hive_auth, endpoint.clone());
+    tokio::spawn(async move {
+        axum::serve(listener, app_auth).await.unwrap();
+    });
+
+    let now = Utc::now();
+    // Valid GET presigned URL works
+    let valid_get_url =
+        generate_presigned_url(&endpoint, "GET", "shared", "doc.txt", &creds, 120, now);
+    let ok_r = client.get(&valid_get_url).send().await.unwrap();
+    assert_eq!(ok_r.status(), 200);
+    assert_eq!(ok_r.text().await.unwrap(), "presigned-ok");
+
+    // Method mismatch: using a GET-signed URL with PUT -> 403 SignatureDoesNotMatch
+    let wrong_method = client
+        .put(&valid_get_url)
+        .body("overwrite")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(wrong_method.status(), 403);
+    assert!(wrong_method
+        .text()
+        .await
+        .unwrap()
+        .contains("<Code>SignatureDoesNotMatch</Code>"));
+
+    // Expired presigned URL -> 403 AccessDenied
+    let expired_url = generate_presigned_url(
+        &endpoint,
+        "GET",
+        "shared",
+        "doc.txt",
+        &creds,
+        60,
+        now - Duration::seconds(120),
+    );
+    let exp_r = client.get(&expired_url).send().await.unwrap();
+    assert_eq!(exp_r.status(), 403);
+    assert!(exp_r
+        .text()
+        .await
+        .unwrap()
+        .contains("<Code>AccessDenied</Code>"));
+
+    // Out-of-range X-Amz-Expires (0 or > 7 days) -> 400 InvalidArgument
+    let zero_exp_url =
+        generate_presigned_url(&endpoint, "GET", "shared", "doc.txt", &creds, 0, now);
+    assert_eq!(client.get(&zero_exp_url).send().await.unwrap().status(), 400);
+
+    let huge_exp_url =
+        generate_presigned_url(&endpoint, "GET", "shared", "doc.txt", &creds, 700_000, now);
+    assert_eq!(client.get(&huge_exp_url).send().await.unwrap().status(), 400);
+
+    // Wrong access key -> 403 AccessDenied
+    let wrong_creds = SigV4Credentials {
+        access_key: "WRONGKEY".into(),
+        secret_key: creds.secret_key.clone(),
+        region: creds.region.clone(),
+    };
+    let wrong_key_url =
+        generate_presigned_url(&endpoint, "GET", "shared", "doc.txt", &wrong_creds, 120, now);
+    let wk_r = client.get(&wrong_key_url).send().await.unwrap();
+    assert_eq!(wk_r.status(), 403);
+    assert!(wk_r
+        .text()
+        .await
+        .unwrap()
+        .contains("<Code>AccessDenied</Code>"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir_auth);
+}

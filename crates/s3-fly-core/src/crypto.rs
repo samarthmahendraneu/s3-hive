@@ -747,7 +747,12 @@ pub fn verify_presigned_query(
     let expires: i64 = query_params
         .get("X-Amz-Expires")
         .and_then(|s| s.parse().ok())
-        .ok_or_else(|| S3FlyError::SignatureDoesNotMatch("invalid X-Amz-Expires".into()))?;
+        .ok_or_else(|| S3FlyError::InvalidArgument("invalid X-Amz-Expires".into()))?;
+    if !(1..=604_800).contains(&expires) {
+        return Err(S3FlyError::InvalidArgument(
+            "X-Amz-Expires must be between 1 and 604800 seconds".into(),
+        ));
+    }
     let provided_sig = query_params
         .get("X-Amz-Signature")
         .ok_or_else(|| S3FlyError::SignatureDoesNotMatch("missing X-Amz-Signature".into()))?;
@@ -758,6 +763,11 @@ pub fn verify_presigned_query(
     let parts: Vec<&str> = credential.split('/').collect();
     if parts.len() != 5 || parts[0] != creds.access_key {
         return Err(S3FlyError::AccessDenied("invalid access key in presigned URL".into()));
+    }
+    if parts[3] != "s3" || parts[4] != "aws4_request" {
+        return Err(S3FlyError::AccessDenied(
+            "invalid credential scope in presigned URL".into(),
+        ));
     }
     let date_stamp = parts[1];
     let region = parts[2];
@@ -1011,6 +1021,53 @@ mod tests {
             now,
         )
         .unwrap();
+
+        // Out-of-range X-Amz-Expires (0 or > 7 days) is rejected with InvalidArgument
+        let mut zero_exp = params.clone();
+        zero_exp.insert("X-Amz-Expires".to_string(), "0".to_string());
+        assert!(matches!(
+            verify_presigned_query(
+                "GET",
+                "/photos/hive/bee.png",
+                "127.0.0.1:9000",
+                &zero_exp,
+                &creds,
+                now
+            ),
+            Err(S3FlyError::InvalidArgument(_))
+        ));
+
+        let mut too_long = params.clone();
+        too_long.insert("X-Amz-Expires".to_string(), "604801".to_string());
+        assert!(matches!(
+            verify_presigned_query(
+                "GET",
+                "/photos/hive/bee.png",
+                "127.0.0.1:9000",
+                &too_long,
+                &creds,
+                now
+            ),
+            Err(S3FlyError::InvalidArgument(_))
+        ));
+
+        // Invalid credential service scope is rejected with AccessDenied
+        let mut bad_scope = params.clone();
+        bad_scope.insert(
+            "X-Amz-Credential".to_string(),
+            format!("{}/20261208/us-east-1/ec2/aws4_request", creds.access_key),
+        );
+        assert!(matches!(
+            verify_presigned_query(
+                "GET",
+                "/photos/hive/bee.png",
+                "127.0.0.1:9000",
+                &bad_scope,
+                &creds,
+                now
+            ),
+            Err(S3FlyError::AccessDenied(_))
+        ));
     }
 
     #[test]
