@@ -31,6 +31,7 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 [Files]
 Source: "..\..\target\release\s3-fly-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\target\release\s3-fly-node.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "..\..\target\release\s3-hive.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\assets\s3-hive.svg"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

@@ -378,8 +378,9 @@ struct HiveTopBar: View {
         let tech = engine.uiMode == .tech
         let activeGroup = engine.groups.first { $0.id == engine.selectedGroupID } ?? engine.groups.first
         let hiveLabel = activeGroup?.name ?? humanizeSpaceName(engine.selectedBucket)
-        let onlineCount = activeGroup?.online_devices ?? max(1, engine.nodes.count)
-        let totalCount = activeGroup?.total_devices ?? max(1, engine.nodes.count)
+        let fallbackCount = engine.isBooted ? max(1, engine.nodes.count) : 0
+        let onlineCount = activeGroup?.online_devices ?? fallbackCount
+        let totalCount = activeGroup?.total_devices ?? fallbackCount
 
         HStack(spacing: 10) {
             HiveButton(action: onOpenHiveSwitcher) {
@@ -521,8 +522,9 @@ struct QuickStatusAndModeSheet: View {
         let palette = HivePalette.forScheme(colorScheme)
         let tech = engine.uiMode == .tech
         let activeGroup = engine.groups.first { $0.id == engine.selectedGroupID } ?? engine.groups.first
-        let onlineCount = activeGroup?.online_devices ?? max(1, engine.nodes.count)
-        let totalCount = activeGroup?.total_devices ?? max(1, engine.nodes.count)
+        let fallbackCount = engine.isBooted ? max(1, engine.nodes.count) : 0
+        let onlineCount = activeGroup?.online_devices ?? fallbackCount
+        let totalCount = activeGroup?.total_devices ?? fallbackCount
 
         NavigationStack {
             VStack(alignment: .leading, spacing: 16) {

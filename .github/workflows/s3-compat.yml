@@ -1,0 +1,63 @@
+name: S3 Compatibility Suite
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: s3-compat-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  s3-compat:
+    name: External S3 Client Compatibility (aws, rclone, restic)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install rclone and restic
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rclone restic curl unzip
+
+      - name: Ensure AWS CLI v2 is available
+        run: |
+          if ! command -v aws >/dev/null 2>&1; then
+            curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+            unzip -q /tmp/awscliv2.zip -d /tmp
+            sudo /tmp/aws/install
+            rm -rf /tmp/aws /tmp/awscliv2.zip
+          fi
+          aws --version
+          rclone --version | head -n 1
+          restic version
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build s3-hive release binary
+        run: cargo build --release --locked -p s3-hive --bin s3-hive
+
+      - name: Run external S3 client compatibility suite
+        run: |
+          chmod +x scripts/s3_compat_suite.sh
+          ./scripts/s3_compat_suite.sh --require-all
+
+      - name: Run reproducible benchmark and chaos verification
+        run: |
+          chmod +x scripts/bench_and_chaos.sh
+          ./scripts/bench_and_chaos.sh

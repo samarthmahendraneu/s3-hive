@@ -11,8 +11,8 @@ use s3_fly_core::{
 };
 use s3_fly_server::{build_router_with_auth, WebUiAuth};
 use s3_fly_swarm::{
-    BrowseResponse, GroupOverview, HiveOrganism, ObjectPreview, OrganismStatus, P2pStatus,
-    SearchResponse, VaultInfo,
+    BrowseResponse, FolderSyncRule, GroupOverview, HiveOrganism, ObjectPreview, OrganismStatus,
+    P2pStatus, SearchResponse, VaultInfo,
 };
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -75,16 +75,10 @@ impl DesktopCore {
         });
         let endpoint_url = format!("http://127.0.0.1:{local_port}");
 
-        let default_node_id = if cfg!(target_os = "linux") {
-            "bee-linux-01"
-        } else if cfg!(target_os = "windows") {
-            "bee-windows-01"
-        } else {
-            "bee-queen-01"
-        };
+        let default_node_id = load_or_create_node_id(&data_dir);
         let hive = HiveOrganism::boot(
             &data_dir,
-            default_node_id,
+            &default_node_id,
             &bind_addr,
             "az-alpha",
             0, // 0 fake virtual peers — show only real physical devices (Mac, Linux, Windows, iPhone, Android, NAS)!
@@ -401,6 +395,56 @@ impl DesktopCore {
         self.hive
             .set_group_quota_bytes(group_id, quota_bytes)
             .map_err(|e| e.to_string())
+    }
+
+    pub fn list_sync_folders(&self) -> Vec<FolderSyncRule> {
+        self.hive.folder_sync.list_rules()
+    }
+
+    pub fn add_sync_folder(
+        &self,
+        local_path: PathBuf,
+        bucket: &str,
+        scope: StorageVisibility,
+    ) -> Result<FolderSyncRule, String> {
+        self.hive
+            .folder_sync
+            .add_rule(local_path, bucket.to_string(), String::new(), scope)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn toggle_sync_folder(&self, rule_id: &str, enabled: bool) -> Result<FolderSyncRule, String> {
+        self.hive
+            .folder_sync
+            .set_enabled(rule_id, enabled)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn remove_sync_folder(&self, rule_id: &str) -> Result<(), String> {
+        self.hive
+            .folder_sync
+            .remove_rule(rule_id)
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn spawn_sync_folder(&self, rule_id: String) -> oneshot::Receiver<Result<String, String>> {
+        let (tx, rx) = oneshot::channel();
+        let hive = Arc::clone(&self.hive);
+        self.rt.spawn(async move {
+            let res = hive
+                .folder_sync
+                .sync_rule_once(&hive, &rule_id)
+                .await
+                .map(|r| {
+                    format!(
+                        "Synced folder: {} up, {} down, {} conflicts",
+                        r.uploaded, r.downloaded, r.conflicts_preserved
+                    )
+                })
+                .map_err(|e| e.to_string());
+            let _ = tx.send(res);
+        });
+        rx
     }
 
     pub fn set_bucket_visibility(
@@ -1165,6 +1209,37 @@ fn guess_mime(key: &str) -> &'static str {
 /// 3. OS-standard user app data path (`%LOCALAPPDATA%\S3-Hive` on Windows,
 ///    `$XDG_DATA_HOME/s3-hive` or `~/.local/share/s3-hive` on Linux,
 ///    `~/Library/Application Support/S3-Hive` on macOS `.app` bundles)
+/// Persist a unique per-install node ID so two Macs joining the same Hive never collide.
+/// Preserves existing legacy IDs (`bee-queen-01`, `bee-linux-01`, `bee-windows-01`) when already on disk.
+fn load_or_create_node_id(data_dir: &Path) -> String {
+    let id_file = data_dir.join("node_id");
+    if let Ok(existing) = std::fs::read_to_string(&id_file) {
+        let trimmed = existing.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    for legacy in ["bee-queen-01", "bee-linux-01", "bee-windows-01"] {
+        if data_dir.join("nodes").join(legacy).exists() {
+            let _ = std::fs::create_dir_all(data_dir);
+            let _ = std::fs::write(&id_file, legacy);
+            return legacy.to_string();
+        }
+    }
+    let prefix = if cfg!(target_os = "linux") {
+        "bee-linux"
+    } else if cfg!(target_os = "windows") {
+        "bee-windows"
+    } else {
+        "bee-mac"
+    };
+    let suffix = &uuid::Uuid::new_v4().to_string()[..6];
+    let nid = format!("{prefix}-{suffix}");
+    let _ = std::fs::create_dir_all(data_dir);
+    let _ = std::fs::write(&id_file, &nid);
+    nid
+}
+
 fn default_desktop_data_dir() -> PathBuf {
     if let Ok(explicit) = std::env::var("S3_FLY_DATA_DIR")
         .or_else(|_| std::env::var("S3_HIVE_DATA_DIR"))
