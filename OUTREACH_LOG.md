@@ -8,7 +8,12 @@
 ---
 
 ## Outreach History
-*(No live Reddit posts published yet — awaiting manual post or milestone trigger.)*
+| Date (UTC) | Subreddit | Account | Title / Link | Notes |
+| --- | --- | --- | --- | --- |
+| `2026-12-08` | `r/coolgithubprojects` | `u/Jazzlike_Society4084` | [S3-Hive: Open-source, peer-to-peer S3-compatible storage in Rust (RS(6,4), iroh QUIC, tested with aws s3, rclone, and restic)](https://www.reddit.com/r/coolgithubprojects/comments/1yfrbpm/s3hive_opensource_peertopeer_s3compatible_storage/) | Live post |
+| `2026-12-08` | `r/SideProject` | `u/Jazzlike_Society4084` | [Built an experimental P2P S3 storage pool in Rust so spare laptops and a NAS can act like your own mini-S3 (MIT, looking for feedback)](https://www.reddit.com/r/SideProject/comments/1yfrhix/built_an_experimental_p2p_s3_storage_pool_in_rust/) | Live post |
+
+- **Active 7-Day Cooldown**: Last live Reddit posts went out on **`2026-12-08`**. Do **not** post to Reddit again before **`2026-12-15`** unless a major user-visible release/UI milestone ships. When eligible, publish Draft #1 to **one** fresh community (`r/rust` or `r/selfhosted`, never repeating `r/SideProject` or `r/coolgithubprojects`).
 
 ---
 
