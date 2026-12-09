@@ -16,6 +16,7 @@ on:
       - 'crates/s3-fly-sim/**'
       - 'crates/s3-fly-server/**'
       - 'crates/s3-fly-desktop/**'
+      - 'crates/s3-hive/**'
       - 'crates/vendor/xattr/**'
       - 'desktop/**'
       - '.github/workflows/desktop-build.yml'
@@ -49,8 +50,8 @@ jobs:
       - name: Run core workspace unit tests on Linux
         run: cargo test -p s3-fly-core -p s3-fly-storage -p s3-fly-swarm
 
-      - name: Build s3-fly-desktop and s3-fly-node (release)
-        run: cargo build --release -p s3-fly-desktop -p s3-fly-server
+      - name: Build s3-fly-desktop, s3-fly-node, and s3-hive (release)
+        run: cargo build --release -p s3-fly-desktop -p s3-fly-server -p s3-hive
 
       - name: Package Debian (.deb) and portable (.tar.gz) bundles
         run: |
@@ -97,8 +98,8 @@ jobs:
       - name: Run core workspace unit tests on Windows
         run: cargo test -p s3-fly-core -p s3-fly-storage -p s3-fly-swarm
 
-      - name: Build s3-fly-desktop.exe and s3-fly-node.exe (release)
-        run: cargo build --release -p s3-fly-desktop -p s3-fly-server
+      - name: Build s3-fly-desktop.exe, s3-fly-node.exe, and s3-hive.exe (release)
+        run: cargo build --release -p s3-fly-desktop -p s3-fly-server -p s3-hive
 
       - name: Package Windows Installer (.exe) and Portable (.zip)
         shell: pwsh
@@ -128,8 +129,8 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Build s3-fly-desktop and s3-fly-node (release)
-        run: cargo build --release -p s3-fly-desktop -p s3-fly-server
+      - name: Build s3-fly-desktop, s3-fly-node, and s3-hive (release)
+        run: cargo build --release -p s3-fly-desktop -p s3-fly-server -p s3-hive
 
       - name: Package S3-Hive.app bundle
         run: |

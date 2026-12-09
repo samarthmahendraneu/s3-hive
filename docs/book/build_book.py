@@ -1,19 +1,19 @@
 #!/usr/bin/env python3
 """
-O'Reilly-Style 2-Pass Book Compiler for:
-  "Designing Bio-Distributed Object Storage: Inside S3-Hive"
+2-Pass Technical Reference Compiler for:
+  "S3-Hive Technical Reference (AI-Assisted Draft)"
 
 Pipeline:
   1. Loads Front Matter + Part I..IV (14 Chapters) + Appendices A..D.
-  2. Renders clean US Trade (7" x 9.1875") HTML5 manuscript with authentic
-     O'Reilly editorial typography, Rust syntax highlighting, inline SVG/JPG/PNG
-     diagrams, quantitative charts, callouts, equations, and tables.
+  2. Renders clean 7" x 9.1875" HTML5 technical reference with editorial
+     typography, Rust syntax highlighting, inline SVG/JPG/PNG diagrams,
+     quantitative charts, callouts, equations, and tables.
   3. Pass 1: Compiles to PDF via headless Google Chrome -> extracts exact page
      numbers for every Part, Chapter, Section, and Figure via PyMuPDF (fitz).
   4. Pass 2: Re-generates HTML with exact verified page numbers in Table of
-     Contents & List of Figures -> renders via Chrome -> stamps authentic
-     alternating recto/verso O'Reilly running headers & Roman/Arabic page
-     numbers + hierarchical clickable PDF Outline bookmarks via PyMuPDF!
+     Contents & List of Figures -> renders via Chrome -> stamps alternating
+     recto/verso running headers & Roman/Arabic page numbers + hierarchical
+     clickable PDF Outline bookmarks via PyMuPDF.
 """
 
 import html
@@ -25,8 +25,8 @@ from pathlib import Path
 
 import fitz  # PyMuPDF
 
-BOOK_DIR = Path("/Users/samarthmahendra/Downloads/s3/docs/book")
-ROOT_DIR = Path("/Users/samarthmahendra/Downloads/s3")
+BOOK_DIR = Path(__file__).resolve().parent
+ROOT_DIR = BOOK_DIR.parents[1]
 sys.path.insert(0, str(BOOK_DIR))
 
 from chapters.part1_foundations import get_chapters as get_part1
@@ -141,7 +141,7 @@ def roman(n: int) -> str:
 
 
 # =============================================================================
-# BOOK CSS (AUTHENTIC O'REILLY US TRADE 7" x 9.1875" PRINT DESIGN)
+# TECHNICAL REFERENCE CSS (CLEAN 7" x 9.1875" PRINT LAYOUT)
 # =============================================================================
 
 BOOK_CSS = r"""
@@ -177,7 +177,7 @@ html, body {
 }
 
 /* =========================================================================
-   COVER PAGE (AUTHENTIC O'REILLY ANIMAL BOOK DESIGN)
+   COVER PAGE (CLEAN TECHNICAL REFERENCE DESIGN, NO TRADE-DRESS COVER)
    ========================================================================= */
 .cover-page {
   width: 100%;
@@ -192,8 +192,9 @@ html, body {
   break-after: page;
 }
 .cover-top-bar {
-  height: 0.38in;
-  background: #B83B28;
+  height: 0.44in;
+  background: #1E231A;
+  border-bottom: 3pt solid #D2FF00;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -201,34 +202,24 @@ html, body {
   font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
   font-size: 7.5pt;
   font-weight: 700;
-  letter-spacing: 0.16em;
-  color: #ffffff;
+  letter-spacing: 0.14em;
+  color: #F4F4EE;
   text-transform: uppercase;
 }
-.cover-art-wrap {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 0.25in 0.55in 0.15in;
-}
-.cover-art-wrap img {
-  max-width: 100%;
-  max-height: 4.15in;
-  object-fit: contain;
-}
 .cover-title-band {
-  background: #B83B28;
-  color: #ffffff;
-  padding: 0.34in 0.58in 0.36in;
+  background: #F7F8F5;
+  color: #1c1c1e;
+  border-left: 4pt solid #1E231A;
+  margin: 0.5in 0.58in 0.2in;
+  padding: 0.34in 0.42in;
 }
 .cover-kicker {
   font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
   font-size: 8.5pt;
-  font-weight: 600;
+  font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #fde68a;
+  color: #3f4a36;
   margin-bottom: 8pt;
 }
 .cover-title {
@@ -237,15 +228,41 @@ html, body {
   font-weight: 700;
   line-height: 1.12;
   letter-spacing: -0.015em;
+  color: #1c1c1e;
   margin: 0 0 10pt 0;
 }
 .cover-subtitle {
   font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
-  font-size: 10.8pt;
+  font-size: 10.6pt;
   font-weight: 400;
-  line-height: 1.38;
-  color: rgba(255, 255, 255, 0.93);
+  line-height: 1.42;
+  color: #3a3f38;
   margin: 0;
+}
+.cover-notice {
+  margin: 0.12in 0.58in 0.3in;
+  padding: 0.22in 0.28in;
+  background: #fbfbfd;
+  border: 1pt solid #d8dde3;
+  border-left: 3.5pt solid #475569;
+  border-radius: 0 6pt 6pt 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  font-size: 8.8pt;
+  line-height: 1.48;
+  color: #334155;
+}
+.cover-notice h3 {
+  font-size: 8pt;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #1E231A;
+  margin: 0 0 6pt 0;
+}
+.cover-notice p {
+  margin: 0 0 6pt 0;
+}
+.cover-notice p:last-child {
+  margin-bottom: 0;
 }
 .cover-footer {
   height: 0.92in;
@@ -257,7 +274,7 @@ html, body {
 }
 .cover-author {
   font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
-  font-size: 13pt;
+  font-size: 11.5pt;
   font-weight: 600;
   color: #1c1c1e;
 }
@@ -265,9 +282,9 @@ html, body {
   font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
   font-size: 8pt;
   font-weight: 700;
-  letter-spacing: 0.12em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  color: #B83B28;
+  color: #1E231A;
   text-align: right;
 }
 .cover-edition span {
@@ -275,7 +292,7 @@ html, body {
   color: #6e6e73;
   font-weight: 500;
   margin-top: 2pt;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
 }
 
 /* =========================================================================
@@ -324,21 +341,13 @@ html, body {
   padding-bottom: 5pt;
   margin: 18pt 0 9pt;
 }
-.colophon-animal {
-  display: flex;
-  gap: 14pt;
-  align-items: center;
+.colophon-note-box {
   background: #fbfbfd;
   border: 1px solid #e5e7eb;
-  border-left: 3pt solid #C87D1B;
+  border-left: 3pt solid #475569;
   border-radius: 6pt;
   padding: 12pt;
   margin: 12pt 0;
-}
-.colophon-animal img {
-  width: 1.45in;
-  height: auto;
-  flex-shrink: 0;
 }
 
 /* Table of Contents & List of Figures */
@@ -566,7 +575,7 @@ ul.body-list li {
 }
 
 /* =========================================================================
-   O'REILLY SIGNATURE CALLOUT BOXES
+   EDITORIAL CALLOUT BOXES
    ========================================================================= */
 .callout {
   margin: 9pt 0;
@@ -938,20 +947,22 @@ def render_front_matter(chapters: list, page_map: dict, figures: list) -> str:
 <section class="cover-page">
   <span class="pg-anchor">@@PG:cover@@</span>
   <div class="cover-top-bar">
-    <span>BIO-DISTRIBUTED SYSTEMS SERIES</span>
-    <span>PURE RUST · S3-HIVE v2</span>
-  </div>
-  <div class="cover-art-wrap">
-    <img src="assets/cover_honeybee.jpg" alt="Apis mellifera copperplate engraving" />
+    <span>S3-HIVE TECHNICAL REFERENCE</span>
+    <span>AI-ASSISTED DRAFT · PURE RUST</span>
   </div>
   <div class="cover-title-band">
-    <div class="cover-kicker">Architecture, Cryptography &amp; Systems Engineering</div>
-    <h1 class="cover-title">Designing Bio-Distributed<br/>Object Storage</h1>
-    <p class="cover-subtitle">Inside S3-Hive: Reed-Solomon Swarms, Zero-Knowledge Privacy, Adaptive Immunity &amp; Native Rust GPU Craft</p>
+    <div class="cover-kicker">Architecture, Erasure Coding, Cryptography &amp; Verification</div>
+    <h1 class="cover-title">S3-Hive Technical Reference</h1>
+    <p class="cover-subtitle">AI-Assisted Engineering Guide to Reed-Solomon Swarms, Zero-Knowledge Privacy, Adaptive Storage, and Native Rust Clients</p>
+  </div>
+  <div class="cover-notice">
+    <h3>AI Attribution &amp; Non-Affiliation Notice</h3>
+    <p><strong>AI-Assisted Work:</strong> Most of the S3-Hive codebase, diagrams, and explanatory prose in this technical reference were generated with AI coding tools under human high-level architectural direction, then verified against automated unit tests, live S3 client suites (<code>aws</code>, <code>rclone</code>, <code>restic</code>), fault-injection scripts, and a deterministic 224-node simulator.</p>
+    <p><strong>Independent Open-Source Project:</strong> S3-Hive is an experimental MIT-licensed project. It is not affiliated with, endorsed by, or sponsored by Amazon Web Services, Apple, Cloudflare, Backblaze, or any other third-party vendor referenced for compatibility.</p>
   </div>
   <div class="cover-footer">
-    <div class="cover-author">Samarth Mahendra</div>
-    <div class="cover-edition">S3-HIVE PRESS<span>First Edition · 2026</span></div>
+    <div class="cover-author">S3-Hive Contributors (AI-Assisted)</div>
+    <div class="cover-edition">OPEN-SOURCE TECHNICAL DRAFT<span>MIT License · 2026</span></div>
   </div>
 </section>
 
@@ -959,39 +970,37 @@ def render_front_matter(chapters: list, page_map: dict, figures: list) -> str:
 <section class="half-title">
   <span class="pg-anchor">@@PG:halftitle@@</span>
   <div class="rule"></div>
-  <h1>Designing Bio-Distributed Object Storage</h1>
-  <div class="sub">Inside S3-Hive: Reed-Solomon Swarms, Zero-Knowledge Privacy, Adaptive Immunity &amp; Native Rust GPU Craft</div>
-  <div class="meta"><strong>Samarth Mahendra</strong><br/>S3-Hive Engineering Monograph · Pure Rust Edition</div>
+  <h1>S3-Hive Technical Reference</h1>
+  <div class="sub">AI-Assisted Engineering Guide to Architecture, Erasure Coding, Cryptography, and Peer-to-Peer Storage in Pure Rust</div>
+  <div class="meta"><strong>S3-Hive Contributors (AI-Assisted)</strong><br/>Open-Source Technical Reference · MIT License</div>
 </section>
 
-<!-- 3. COLOPHON & ABOUT THE COVER ANIMAL -->
+<!-- 3. ATTRIBUTION & PUBLICATION NOTES -->
 <section class="colophon-page">
   <span class="pg-anchor">@@PG:colophon@@</span>
-  <h2 style="margin-top:0">Colophon &amp; Publication Notes</h2>
-  <p><strong>Designing Bio-Distributed Object Storage: Inside S3-Hive</strong><br/>
-  by Samarth Mahendra. First Edition, 2026.</p>
-  <p>Every architecture diagram, cryptographic derivation, durability proof, protocol wire layout, and Rust listing in this monograph corresponds directly to the live open-source <strong>S3-Hive</strong> workspace (<code>crates/s3-fly-core</code> through <code>crates/s3-fly-desktop</code>) and its companion specification <code>PROTOCOL.md</code>.</p>
-  <p>Set in Georgia and SF Mono on US Trade trim (7 &times; 9.1875 inches). All realistic-hardware architecture diagrams are authored as editable Excalidraw v2 scenes (<code>docs/diagrams/*.excalidraw</code>) alongside crisp vector SVGs and 300-DPI quantitative telemetry charts generated directly from S3-Hive's mathematical models.</p>
+  <h2 style="margin-top:0">AI Attribution &amp; Publication Notes</h2>
+  <p><strong>S3-Hive Technical Reference (AI-Assisted Draft)</strong><br/>
+  Prepared by S3-Hive Contributors (AI-Assisted), 2026.</p>
+  <p>Every architecture diagram, cryptographic derivation, durability calculation, protocol wire layout, and Rust listing in this document corresponds directly to the open-source <strong>S3-Hive</strong> workspace (<code>crates/s3-fly-core</code> through <code>crates/s3-hive</code>) and <code>PROTOCOL.md</code>.</p>
+  <p>Typeset on 7 &times; 9.1875 inch trim. Architecture diagrams are stored as editable Excalidraw v2 scenes (<code>docs/diagrams/*.excalidraw</code>) alongside vector SVGs and telemetry charts generated by <code>docs/book/generate_charts.py</code>.</p>
 
-  <h2>About the Cover Animal: <em>Apis mellifera</em></h2>
-  <div class="colophon-animal">
-    <img src="assets/cover_honeybee.jpg" alt="Western Honeybee" />
-    <div>
-      <p style="margin:0 0 6pt 0">The animal on the cover of <em>Designing Bio-Distributed Object Storage</em> is the western honeybee (<em>Apis mellifera</em>), one of nature's sharpest builders of fault-tolerant, leaderless storage.</p>
-      <p style="margin:0">Despite the royal title, a beehive has no boss. The queen bee never sends out orders, never routes foragers, and never assigns wax cells. Every decision about where to store food, when to patch a broken cell, and how to defend the nest comes from simple local peer signals: waggle dances, scent trails, and quick inspections. Hexagonal comb packs the most storage space into the least wax, just like Reed-Solomon coding over GF(2<sup>8</sup>) packs the highest survival odds into the least extra disk space.</p>
-    </div>
+  <h2>AI Disclosure, Verification &amp; Non-Affiliation</h2>
+  <div class="colophon-note-box">
+    <p style="margin:0 0 6pt 0"><strong>Transparent AI Authorship:</strong> Most of the implementation, documentation, diagrams, and explanatory prose in S3-Hive were produced with AI coding tools guided by human engineering oversight. Do not treat this draft as a peer-reviewed academic monograph or a certified security specification.</p>
+    <p style="margin:0 0 6pt 0"><strong>How Claims Are Verified:</strong> Behavioral claims in this reference can be checked locally against 78 automated unit and HTTP integration tests (<code>cargo test --locked</code>), real AWS CLI / Rclone / Restic compatibility tests (<code>scripts/s3_compat_suite.sh</code>), live node-kill and shard-corruption checks (<code>scripts/bench_and_chaos.sh</code>), and the 224-node deterministic simulator (<code>crates/s3-fly-sim</code>).</p>
+    <p style="margin:0"><strong>Non-Affiliation:</strong> References to Amazon S3, AWS SigV4, Cloudflare R2, Backblaze B2, MinIO, Restic, Rclone, Nextcloud, Immich, Apple, and Android describe technical compatibility only and imply no endorsement or affiliation.</p>
   </div>
 
-  <h2>How to Read This Book</h2>
-  <p>You don't need a PhD in distributed systems to enjoy these chapters. Every technical section starts with a plain-English picture of what's happening and why it matters before showing the math or Rust code. Four callout boxes guide you along the way: <strong>Real-World Analogies</strong> (warm amber) connect tricky ideas to everyday life; <strong>Clever Engineering</strong> boxes (blue) highlight smart little tricks from the real codebase; <strong>Security &amp; Failure Warnings</strong> (crimson) point out honest limits and edge cases; and <strong>Engineering Notes</strong> (slate) give quick tips and cross-references.</p>
+  <h2>How to Read This Reference</h2>
+  <p>Every section introduces a plain-English mental model before walking through the data structures, equations, and Rust code in the repository. Callout boxes highlight everyday analogies (amber), implementation details (blue), security boundaries and known limitations (crimson), and cross-references (slate).</p>
 </section>
 
 <!-- 4. PREFACE -->
 <section class="chapter" style="break-before:page">
   <span class="pg-anchor">@@PG:preface@@</span>
   <div class="ch-header">
-    <div class="ch-label">Preface</div>
-    <h1 class="ch-title">What If Nature Designed Amazon S3?</h1>
+    <div class="ch-label">Overview</div>
+    <h1 class="ch-title">Leaderless, S3-Compatible Object Storage Across Owned Hardware</h1>
   </div>
   <p class="body-p">Saving your files today usually leaves you with two bad choices. Option one is renting space from a giant cloud provider like Amazon S3, iCloud, or Google Drive. Your files stay safe and easy to reach, but you pay monthly rent forever, hand over your metadata, and trust someone else's servers with decades of family photos and private documents. Option two is buying an external USB drive or a single home NAS box. It's private and cheap right up until a spilled coffee, a dead drive controller, silent disk corruption, or a ransomware bug wipes everything out in one afternoon.</p>
   <p class="body-p">This book walks you through <strong>S3-Hive</strong>, a 100% pure-Rust object store built to give you a third option. Instead of relying on a single fragile leader server or a team of datacenter operators, S3-Hive works like a living beehive spread across the real machines people already own: MacBooks, Mac Studios, Linux NAS boxes, iPhones, and optional penny-per-gigabyte encrypted cloud buckets.</p>
@@ -1245,7 +1254,7 @@ def scan_anchors(pdf_path: Path) -> tuple[dict, int]:
 
 def stamp_headers_and_bookmarks(raw_pdf: Path, final_pdf: Path, chapters: list,
                                 raw_pages: dict, body_start: int):
-    """Stamp authentic O'Reilly running headers, page numbers & clickable PDF outline."""
+    """Stamp running headers, page numbers & clickable PDF outline."""
     doc = fitz.open(raw_pdf)
 
     # Identify pages that suppress headers (cover, half-title, colophon, part openers, chapter openers)
@@ -1268,7 +1277,7 @@ def stamp_headers_and_bookmarks(raw_pdf: Path, final_pdf: Path, chapters: list,
     ch_spans.sort()
 
     def current_chapter_for(phys_page: int) -> str:
-        cur = "Designing Bio-Distributed Object Storage"
+        cur = "S3-Hive Technical Reference (AI-Assisted Draft)"
         for start_p, title in ch_spans:
             if phys_page >= start_p:
                 cur = title
@@ -1315,9 +1324,9 @@ def stamp_headers_and_bookmarks(raw_pdf: Path, final_pdf: Path, chapters: list,
             left_x = 52.0
             right_x = W - 45.0
             if is_body:
-                hdr_txt = current_chapter_for(phys) if is_right else "Designing Bio-Distributed Object Storage"
+                hdr_txt = current_chapter_for(phys) if is_right else "S3-Hive Technical Reference (AI-Assisted Draft)"
             else:
-                hdr_txt = "Preface & Contents"
+                hdr_txt = "Overview & Contents"
             if len(hdr_txt) > 58:
                 hdr_txt = hdr_txt[:54].rstrip() + "..."
 
@@ -1344,7 +1353,7 @@ def stamp_headers_and_bookmarks(raw_pdf: Path, final_pdf: Path, chapters: list,
     # Build hierarchical clickable PDF Outline (Bookmarks)
     toc = []
     if "preface" in raw_pages:
-        toc.append([1, "Preface", raw_pages["preface"]])
+        toc.append([1, "Overview", raw_pages["preface"]])
     if "toc" in raw_pages:
         toc.append([1, "Table of Contents", raw_pages["toc"]])
     if "lof" in raw_pages:
@@ -1373,11 +1382,11 @@ def stamp_headers_and_bookmarks(raw_pdf: Path, final_pdf: Path, chapters: list,
 
     doc.set_toc(toc)
     doc.set_metadata({
-        "title": "Designing Bio-Distributed Object Storage: Inside S3-Hive",
-        "author": "Samarth Mahendra",
-        "subject": "Reed-Solomon Erasure Coding, Zero-Knowledge P2P Storage, Adaptive Immunity, AI Cortex & Rust GPUI",
-        "keywords": "S3, Rust, Reed-Solomon, Distributed Storage, iroh, QUIC, Argon2id, GPUI, Bio-Distributed",
-        "creator": "S3-Hive O'Reilly Book Pipeline (Chrome + PyMuPDF)",
+        "title": "S3-Hive Technical Reference (AI-Assisted Draft)",
+        "author": "S3-Hive Contributors (AI-Assisted)",
+        "subject": "Reed-Solomon Erasure Coding, Zero-Knowledge P2P Storage, Adaptive Immunity & Rust GPUI",
+        "keywords": "S3, Rust, Reed-Solomon, Distributed Storage, iroh, QUIC, Argon2id, GPUI",
+        "creator": "S3-Hive Technical Reference Pipeline (Chrome + PyMuPDF)",
     })
     doc.save(final_pdf, deflate=True, garbage=4)
     total = doc.page_count
@@ -1414,7 +1423,7 @@ def main():
         chrome_print_pdf(HTML_PATH, pass2_pdf)
         raw_pages2, display_map2, body_start2, total2 = scan_anchors(pass2_pdf)
 
-    print("Stamping alternating O'Reilly running headers, page numbers & clickable PDF outline...")
+    print("Stamping running headers, page numbers & clickable PDF outline...")
     final_pages = stamp_headers_and_bookmarks(pass2_pdf, OUT_PDF, chapters, raw_pages2, body_start2)
     size_mb = OUT_PDF.stat().st_size / (1024 * 1024)
     print(f"\nSUCCESS: {OUT_PDF}")

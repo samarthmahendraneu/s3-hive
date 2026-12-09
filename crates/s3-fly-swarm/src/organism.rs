@@ -236,6 +236,7 @@ pub struct HiveOrganism {
     pub(crate) por_audits_passed: AtomicU64,
     pub(crate) por_audits_failed: AtomicU64,
     pub(crate) total_compression_saved_bytes: AtomicU64,
+    gossip_tick_count: AtomicU64,
     active_syncs: DashMap<String, ObjectSyncProgress>,
 }
 
@@ -353,6 +354,7 @@ impl HiveOrganism {
             repair_budget_bytes_per_sec: AtomicU64::new(16 * 1024 * 1024),
             heal_lock: tokio::sync::Mutex::new(()),
             total_heals: AtomicU64::new(0),
+            gossip_tick_count: AtomicU64::new(0),
             viral_mitosis_clones: AtomicU64::new(0),
             total_youth_migrations: AtomicU64::new(0),
             total_gc_reclaimed_bytes: AtomicU64::new(0),
@@ -3444,10 +3446,12 @@ impl HiveOrganism {
     // -------------------------------------------------------------------------
 
     pub async fn gossip_tick(&self) {
+        let tick = self.gossip_tick_count.fetch_add(1, Ordering::Relaxed);
         let remotes: Vec<(NodeId, PeerHandle)> = self
             .peers
             .iter()
             .filter(|e| e.value().is_remote())
+            .filter(|e| !e.value().is_s3_witness() || tick % 30 == 0)
             .map(|e| (e.key().clone(), e.value().clone()))
             .collect();
 

@@ -279,6 +279,7 @@ pub unsafe extern "C" fn s3hive_get_status_json(handle: *mut S3HiveHandle) -> *m
                 "total_devices": total_cnt,
                 "buckets": ov.group.buckets,
                 "magnet_uri": ov.magnet_uri,
+                "qr_uri": ov.qr_uri,
                 "storage": ov.storage,
                 "devices": devices,
             })

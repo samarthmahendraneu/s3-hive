@@ -50,6 +50,8 @@ targets:
       - sdk: BackgroundTasks.framework
       - sdk: PhotosUI.framework
       - sdk: AVFoundation.framework
+      - sdk: AVKit.framework
+      - sdk: PDFKit.framework
       - sdk: CoreImage.framework
 
 schemes:

@@ -25,7 +25,8 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 
-OUT = Path("/Users/samarthmahendra/Downloads/s3/docs/book/assets/charts")
+BOOK_DIR = Path(__file__).resolve().parent
+OUT = BOOK_DIR / "assets" / "charts"
 OUT.mkdir(parents=True, exist_ok=True)
 
 # Unified S3-Hive Motorsport-Telemetry Palette
@@ -300,7 +301,7 @@ def chart_05_rs_profiles_overhead():
 
 def chart_06_v3_deterministic_lab():
     """3-panel motorsport telemetry benchmark directly from s3-fly-sim (seed=42, 224 nodes)."""
-    sim_path = Path("/Users/samarthmahendra/Downloads/s3/docs/book/assets/sim_benchmark_results.json")
+    sim_path = BOOK_DIR / "assets" / "sim_benchmark_results.json"
     data = json.loads(sim_path.read_text())
     results = data["results"]
 

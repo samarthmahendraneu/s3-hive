@@ -1,5 +1,5 @@
 use crate::theme::*;
-use crate::{ActiveInput, GroupFormMode, S3FlyDesktopApp, UserMode};
+use crate::{ActiveInput, GroupFormMode, NavTab, S3FlyDesktopApp, UserMode};
 use gpui::{
     div, prelude::*, px, rgb, rgba, Context, ExternalPaths, FontWeight, IntoElement, SharedString,
 };
@@ -886,37 +886,56 @@ impl S3FlyDesktopApp {
         );
 
         if vault_locked {
-            table_card = table_card.child(
-                div()
-                    .w_full()
-                    .py_12()
-                    .px_6()
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        div()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(rgb(LIGHT_INK_PRIMARY))
-                            .child(if is_pol {
-                                "Private files are hidden in Guest view"
-                            } else {
-                                "Private Lockbox"
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(rgb(LIGHT_INK_SECONDARY))
-                            .child(if is_pol {
-                                "Only files in Shared Drive are visible with a guest link."
-                            } else {
-                                "These files belong to another member's private lockbox."
-                            }),
-                    ),
-            );
+            let mut lock_box = div()
+                .w_full()
+                .py_12()
+                .px_6()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap_3()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(LIGHT_INK_PRIMARY))
+                        .child(if is_pol {
+                            "Private files are hidden in Guest view"
+                        } else {
+                            "Private Lockbox Locked"
+                        }),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(rgb(LIGHT_INK_SECONDARY))
+                        .child(if is_pol {
+                            "Only files in Shared Drive are visible with a guest link."
+                        } else {
+                            "Enter the 16 recovery words or link your User Identity QR in Backup & Safety to unlock."
+                        }),
+                );
+            if !is_pol {
+                lock_box = lock_box.child(
+                    div()
+                        .id("ev-unlock-lockbox-cta")
+                        .cursor_pointer()
+                        .px_4()
+                        .py(px(8.0))
+                        .rounded_full()
+                        .bg(rgb(APPLE_BLUE))
+                        .hover(|s| s.bg(rgb(APPLE_BLUE_HOVER)))
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(rgb(0xffffff))
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.active_tab = NavTab::Settings;
+                            this.focus_input(ActiveInput::VaultRecover, window, cx);
+                        }))
+                        .child("Enter 16 Recovery Words"),
+                );
+            }
+            table_card = table_card.child(lock_box);
         } else {
             if !self.current_prefix.is_empty() {
                 let parent = self
@@ -1047,8 +1066,8 @@ impl S3FlyDesktopApp {
                     );
 
                 if !is_pol {
-                    actions = actions
-                        .child(
+                    if active_scope == StorageVisibility::Common {
+                        actions = actions.child(
                             div()
                                 .id(SharedString::from(format!("ev-share-{idx}")))
                                 .cursor_pointer()
@@ -1066,24 +1085,38 @@ impl S3FlyDesktopApp {
                                     this.action_copy_presign(&b_sh, &key_sh, cx);
                                 }))
                                 .child("Share"),
-                        )
-                        .child(
-                            div()
-                                .id(SharedString::from(format!("ev-del-{idx}")))
-                                .cursor_pointer()
-                                .px(px(8.0))
-                                .py(px(5.0))
-                                .rounded_full()
-                                .bg(rgba(APPLE_RED_TINT))
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(rgb(APPLE_RED))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.action_delete_object(&b_del, &key_del, cx);
-                                }))
-                                .child("×"),
                         );
+                    }
+                    let is_pending_del = self
+                        .pending_delete
+                        .as_ref()
+                        .is_some_and(|(pb, pk)| pb == &b_del && pk == &key_del);
+                    actions = actions.child(
+                        div()
+                            .id(SharedString::from(format!("ev-del-{idx}")))
+                            .cursor_pointer()
+                            .px(px(8.0))
+                            .py(px(5.0))
+                            .rounded_full()
+                            .bg(if is_pending_del {
+                                rgb(APPLE_RED).into()
+                            } else {
+                                rgba(APPLE_RED_TINT)
+                            })
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .whitespace_nowrap()
+                            .text_color(rgb(if is_pending_del {
+                                0xffffff
+                            } else {
+                                APPLE_RED
+                            }))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.action_request_or_confirm_delete(&b_del, &key_del, cx);
+                            }))
+                            .child(if is_pending_del { "Confirm?" } else { "×" }),
+                    );
                 }
 
                 table_card = table_card.child(
@@ -1254,7 +1287,7 @@ impl S3FlyDesktopApp {
                     }))
                     .child("Download"),
             );
-            if !is_pol {
+            if !is_pol && active_scope == StorageVisibility::Common {
                 pv_actions = pv_actions.child(
                     div()
                         .id("ev-prev-link")
@@ -1426,13 +1459,141 @@ impl S3FlyDesktopApp {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .whitespace_nowrap()
                                 .text_color(rgb(0xffffff))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.action_create_group(cx);
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.group_form_mode = GroupFormMode::Create;
+                                    this.focus_input(ActiveInput::GroupName, window, cx);
                                 }))
                                 .child("+ New Family Group"),
                         ),
                 ),
         );
+
+        // Card 0: Pair Your Phone or 2nd Mac right in Sharing
+        let pairing_uri = self.vault_info.identity_uri.clone();
+        let mut pair_card = light_sheet()
+            .p_5()
+            .gap_3()
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(LIGHT_INK_PRIMARY))
+                                    .child("Pair Your Phone or 2nd Mac"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(LIGHT_INK_SECONDARY))
+                                    .child("Scan this Pairing QR on iPhone/Android or copy the link to sync your personal Private Lockbox across your own devices."),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap_2()
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .id("ev-share-toggle-id-qr")
+                                    .cursor_pointer()
+                                    .px_4()
+                                    .py(px(7.0))
+                                    .rounded_full()
+                                    .bg(rgb(APPLE_BLUE))
+                                    .hover(|s| s.bg(rgb(APPLE_BLUE_HOVER)))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .whitespace_nowrap()
+                                    .text_color(rgb(0xffffff))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.show_identity_qr = !this.show_identity_qr;
+                                        cx.notify();
+                                    }))
+                                    .child(if self.show_identity_qr {
+                                        "Hide Pairing QR"
+                                    } else {
+                                        "Show Pairing QR"
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .id("ev-share-copy-id-link")
+                                    .cursor_pointer()
+                                    .px_3()
+                                    .py(px(7.0))
+                                    .rounded_full()
+                                    .bg(rgb(LIGHT_WELL))
+                                    .hover(|s| s.bg(rgba(APPLE_BLUE_TINT)).text_color(rgb(APPLE_BLUE)))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .whitespace_nowrap()
+                                    .text_color(rgb(LIGHT_INK_PRIMARY))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.action_copy_text(
+                                            pairing_uri.clone(),
+                                            "Pairing link copied (paste on your phone or 2nd Mac)",
+                                            cx,
+                                        );
+                                    }))
+                                    .child("Copy Pairing Link"),
+                            ),
+                    ),
+            );
+        if self.show_identity_qr {
+            pair_card = pair_card.child(
+                div()
+                    .w_full()
+                    .p_4()
+                    .rounded(px(14.0))
+                    .bg(rgb(LIGHT_SIDEBAR))
+                    .border_1()
+                    .border_color(rgba(LIGHT_RIM_SUBTLE))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_5()
+                    .child(render_qr_code(&self.vault_info.identity_uri, 196.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(LIGHT_INK_PRIMARY))
+                                    .child("Scan with S3-Hive on iPhone or Android"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(LIGHT_INK_SECONDARY))
+                                    .child("Open S3-Hive on your phone -> Sharing (or Lab & Safety) -> Scan QR Code. Keep this personal QR private."),
+                            ),
+                    ),
+            );
+        }
+        page = page.child(pair_card);
 
         // Card 1: Guest Links
         let mut guest_card = light_sheet()
@@ -1741,7 +1902,11 @@ impl S3FlyDesktopApp {
                             "ev-grp-name",
                             ActiveInput::GroupName,
                             &self.input_group_name,
-                            "Family group name…",
+                            if is_create {
+                                "Family group name..."
+                            } else {
+                                "Group name OR paste s3fly://join?... link"
+                            },
                             false,
                             cx,
                         ))
@@ -1749,7 +1914,11 @@ impl S3FlyDesktopApp {
                             "ev-grp-pass",
                             ActiveInput::GroupPassphrase,
                             &self.input_group_pass,
-                            "Shared password…",
+                            if is_create {
+                                "Shared password..."
+                            } else {
+                                "Password (blank if pasting link)"
+                            },
                             false,
                             cx,
                         ))
@@ -1768,7 +1937,7 @@ impl S3FlyDesktopApp {
                                 .whitespace_nowrap()
                                 .text_color(rgb(0xffffff))
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.action_submit_group_form(cx);
+                                    let _ = this.action_submit_group_form(cx);
                                 }))
                                 .child(if is_create { "Create Group" } else { "Join Group" }),
                         ),
@@ -1793,6 +1962,13 @@ impl S3FlyDesktopApp {
                 .cloned()
                 .unwrap_or_else(|| self.selected_bucket.clone());
             let invite = ov.magnet_uri.clone();
+            let qr_payload = if ov.qr_uri.is_empty() {
+                ov.magnet_uri.clone()
+            } else {
+                ov.qr_uri.clone()
+            };
+            let gid_qr_toggle = ov.group.id.clone();
+            let qr_expanded = self.expanded_group_qr_id.as_deref() == Some(ov.group.id.as_str());
             let gid_add_sp = ov.group.id.clone();
             let pretty_buckets = ov
                 .group
@@ -1965,6 +2141,30 @@ impl S3FlyDesktopApp {
                                     )
                                     .child(
                                         div()
+                                            .id(SharedString::from(format!("ev-gqr-{idx}")))
+                                            .cursor_pointer()
+                                            .px_3()
+                                            .py(px(6.0))
+                                            .rounded_full()
+                                            .bg(rgb(LIGHT_CARD))
+                                            .border_1()
+                                            .border_color(rgba(LIGHT_RIM))
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .whitespace_nowrap()
+                                            .text_color(rgb(LIGHT_INK_PRIMARY))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if this.expanded_group_qr_id.as_deref() == Some(gid_qr_toggle.as_str()) {
+                                                    this.expanded_group_qr_id = None;
+                                                } else {
+                                                    this.expanded_group_qr_id = Some(gid_qr_toggle.clone());
+                                                }
+                                                cx.notify();
+                                            }))
+                                            .child(if qr_expanded { "Hide QR" } else { "Show QR" }),
+                                    )
+                                    .child(
+                                        div()
                                             .id(SharedString::from(format!("ev-ginv-{idx}")))
                                             .cursor_pointer()
                                             .px_4()
@@ -1986,6 +2186,53 @@ impl S3FlyDesktopApp {
                                     ),
                             ),
                     )
+                    .when(qr_expanded, |d| {
+                        let gname_qr = ov.group.name.clone();
+                        let qr_str = qr_payload.clone();
+                        d.child(
+                            div()
+                                .w_full()
+                                .p_4()
+                                .rounded(px(12.0))
+                                .bg(rgb(LIGHT_CARD))
+                                .border_1()
+                                .border_color(rgba(LIGHT_RIM_SUBTLE))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_4()
+                                .child(render_qr_code(&qr_str, 188.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .gap(px(4.0))
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(rgb(LIGHT_INK_PRIMARY))
+                                                .child(format!("Scan to join '{gname_qr}'")),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(rgb(LIGHT_INK_SECONDARY))
+                                                .child("On iPhone or Android: open S3-Hive -> Sharing -> Scan QR Code. On another laptop: click Paste Invite Link."),
+                                        )
+                                        .child(
+                                            div()
+                                                .w_full()
+                                                .truncate()
+                                                .text_xs()
+                                                .text_color(rgb(LIGHT_INK_MUTED))
+                                                .child(qr_str),
+                                        ),
+                                ),
+                        )
+                    })
                     // Apple Storage-style visual breakdown bar (My Data vs Others vs Parity)
                     .child(
                         div()
@@ -2107,7 +2354,7 @@ impl S3FlyDesktopApp {
         );
 
         // 1. Hero Protection Sheet + 3-Stat Summary Row (explicit w_full + flex_1 + min_w_0!)
-        let healthy = offline == 0 && alive > 0;
+        let healthy = offline == 0 && alive > 1 && losses > 0;
         page = page.child(
             light_sheet()
                 .p_6()
@@ -2164,10 +2411,12 @@ impl S3FlyDesktopApp {
                                                 .text_lg()
                                                 .font_weight(FontWeight::BOLD)
                                                 .text_color(rgb(LIGHT_INK_PRIMARY))
-                                                .child(if healthy {
+                                                .child(if alive <= 1 || losses == 0 {
+                                                    "Single Device (Connect a 2nd Device for Redundancy)"
+                                                } else if offline == 0 {
                                                     "Your files are safely backed up"
                                                 } else {
-                                                    "Some devices are offline — files remain safe"
+                                                    "Some devices are offline: files remain safe"
                                                 }),
                                         )
                                         .child(
@@ -2175,10 +2424,14 @@ impl S3FlyDesktopApp {
                                                 .w_full()
                                                 .text_xs()
                                                 .text_color(rgb(LIGHT_INK_SECONDARY))
-                                                .child(format!(
-                                                    "End-to-end encrypted across {alive} of {total} connected devices. Even if {losses} device{} stop working at once, nothing is lost.",
-                                                    if losses == 1 { "" } else { "s" }
-                                                )),
+                                                .child(if alive <= 1 || losses == 0 {
+                                                    "Encrypted locally on 1 device. Connect another Mac, phone, or Cloud Witness so files survive hardware failure.".to_string()
+                                                } else {
+                                                    format!(
+                                                        "End-to-end encrypted across {alive} of {total} connected devices. Even if {losses} device{} stop working at once, nothing is lost.",
+                                                        if losses == 1 { "" } else { "s" }
+                                                    )
+                                                }),
                                         ),
                                 ),
                         )
@@ -2677,6 +2930,182 @@ impl S3FlyDesktopApp {
                         ),
                 ),
         );
+
+        // 3b. Automatic Folder Sync Card
+        let mut sync_card = light_sheet()
+            .p_5()
+            .gap_3()
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_base()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(rgb(LIGHT_INK_PRIMARY))
+                                    .child("Automatic Folder Sync"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(rgb(LIGHT_INK_SECONDARY))
+                                    .child("Keep any local Finder folder synced automatically with your active Space."),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("ev-add-sync-folder")
+                            .cursor_pointer()
+                            .flex_shrink_0()
+                            .px_4()
+                            .py(px(7.0))
+                            .rounded_full()
+                            .bg(rgb(APPLE_BLUE))
+                            .hover(|s| s.bg(rgb(APPLE_BLUE_HOVER)))
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .whitespace_nowrap()
+                            .text_color(rgb(0xffffff))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.action_pick_and_add_sync_folder(cx);
+                            }))
+                            .child("+ Add Sync Folder"),
+                    ),
+            );
+        if self.sync_folders.is_empty() {
+            sync_card = sync_card.child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(LIGHT_INK_MUTED))
+                    .child("No sync folders configured yet. Pick a folder to keep it backed up in real time."),
+            );
+        } else {
+            for (sidx, rule) in self.sync_folders.iter().enumerate() {
+                let rid_sync = rule.id.clone();
+                let rid_tog = rule.id.clone();
+                let rid_rem = rule.id.clone();
+                let next_en = !rule.enabled;
+                let conflict_note = if rule.last_conflicts > 0 {
+                    format!(" | {} conflict copies saved", rule.last_conflicts)
+                } else {
+                    String::new()
+                };
+                sync_card = sync_card.child(
+                    div()
+                        .id(SharedString::from(format!("ev-sf-{sidx}")))
+                        .w_full()
+                        .px_4()
+                        .py_3()
+                        .rounded(px(12.0))
+                        .bg(rgb(LIGHT_SIDEBAR))
+                        .border_1()
+                        .border_color(rgba(LIGHT_RIM_SUBTLE))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .truncate()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(LIGHT_INK_PRIMARY))
+                                        .child(rule.local_path.display().to_string()),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .text_xs()
+                                        .text_color(rgb(LIGHT_INK_SECONDARY))
+                                        .child(format!(
+                                            "{} ({}) | {} up, {} down{conflict_note}",
+                                            humanize_space_name(&rule.bucket),
+                                            rule.scope.short_label(),
+                                            rule.last_uploaded,
+                                            rule.last_downloaded
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .flex_shrink_0()
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("ev-sf-run-{sidx}")))
+                                        .cursor_pointer()
+                                        .px_3()
+                                        .py(px(5.0))
+                                        .rounded_full()
+                                        .bg(rgb(LIGHT_CARD))
+                                        .border_1()
+                                        .border_color(rgba(LIGHT_RIM))
+                                        .text_xs()
+                                        .text_color(rgb(APPLE_BLUE))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.action_run_sync_folder(rid_sync.clone(), cx);
+                                        }))
+                                        .child("Sync Now"),
+                                )
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("ev-sf-tog-{sidx}")))
+                                        .cursor_pointer()
+                                        .px_3()
+                                        .py(px(5.0))
+                                        .rounded_full()
+                                        .bg(rgb(LIGHT_WELL))
+                                        .text_xs()
+                                        .text_color(rgb(LIGHT_INK_PRIMARY))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.action_toggle_sync_folder(&rid_tog, next_en, cx);
+                                        }))
+                                        .child(if rule.enabled { "Pause" } else { "Resume" }),
+                                )
+                                .child(
+                                    div()
+                                        .id(SharedString::from(format!("ev-sf-rm-{sidx}")))
+                                        .cursor_pointer()
+                                        .px(px(8.0))
+                                        .py(px(5.0))
+                                        .rounded_full()
+                                        .bg(rgba(APPLE_RED_TINT))
+                                        .text_xs()
+                                        .text_color(rgb(APPLE_RED))
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.action_remove_sync_folder(&rid_rem, cx);
+                                        }))
+                                        .child("Remove"),
+                                ),
+                        ),
+                );
+            }
+        }
+        page = page.child(sync_card);
 
         // 4. Clean 3-Card View Selector
         let mut mode_row = div().w_full().flex().flex_row().gap_3();
