@@ -4,6 +4,24 @@ Automated maintenance entries for `samarthmahendraneu/s3-hive`.
 
 ---
 
+## 2026-12-08 (Run 4) — Native iOS SwiftUI Design & Functionality Upgrade
+- **Branch**: `auto/2026-12-08-ios-10-of-10-redesign`
+- **Summary**:
+  - **Design System (`ios/S3HiveApp/Sources/Theme/HiveDesignSystem.swift`)**: Added `HiveHaptics`, bounded `HiveThumbnailCache`, native inset `HiveGroupedContainer` + `HiveSectionHeader`, spring press physics in `HivePressButtonStyle`, matched-geometry sliding thumb in `ModeSegmentedToggle`, and native previewers (`ZoomableImageView`, `NativePDFKitView`, `TempMediaPlayerView`). Linked `PDFKit.framework` and `AVKit.framework` in `ios/S3HiveApp/project.yml`.
+  - **Drive Experience (`ios/S3HiveApp/Sources/Views/DriveView.swift`)**:
+    - Replaced card-per-row stacks with Apple Files-style grouped inset lists with hairline inset dividers, native `.contextMenu` long-press menus, and zero redundant lane pills on single-lane file rows.
+    - Added live inline Search & Sort (`Name A–Z`, `Largest First`, `File Type`), full interactive breadcrumb path navigation, matched-geometry 3-way privacy lane switcher (`Shared` / `Private` / `iPhone`), **New Folder** creation directly on iPhone, and **Multi-Select** mode with floating batch Delete bar.
+    - Added lazy cached real image thumbnails (`FileThumbnailTile`) for both List and Grid views, and upgraded the file preview sheet to open immediately (`0 ms` decrypting state) with pinch-to-zoom images, native PDFKit PDFs, AVKit video/audio playback, toolbar Share button, and file metadata strip.
+  - **Circles, Safety, Node, Onboarding & Chrome**: De-cluttered `SharingView` device rows into grouped inset containers (removing triple status badges), added auto-dismissing notification banners in `ContentView`, upgraded `OnboardingView` with SF Symbol feature tiles, and applied Dynamic Type + VoiceOver `.accessibilityLabel`s + haptic copy feedback across `LabSafetyView` and `MobilePeerView`.
+- **Verification**:
+  - `swiftc -parse -swift-version 5 ios/S3HiveApp/Sources/*.swift ios/S3HiveApp/Sources/*/*.swift` + `plutil -lint ios/S3HiveApp/Info.plist`: passed.
+  - Full Rust test suite (`s3-fly-core` 31, `s3-fly-cortex` 2, `s3-fly-immune` 2, `s3-fly-server` lib 9 + `s3_api` 11, `s3-fly-sim` 1, `s3-fly-storage` 11, `s3-fly-swarm` 17, `s3-fly-android` 1, `s3-fly-ios` 1): **86 passed, 0 failed**.
+  - `cargo check --locked -p s3-fly-desktop`: passed (0 errors).
+- **Next Priority**:
+  - Verify `ios-build.yml` GitHub Actions IPA build passes on `main`, then tackle GPUI desktop polish & `CONTRIBUTING.md` Good First Issues.
+
+---
+
 ## 2026-12-08 (Run 3) — Real-World Web PWA Design Polish & Docs Sync
 - **Branch**: `auto/2026-12-08-web-ui-craft-polish`
 - **Summary**:

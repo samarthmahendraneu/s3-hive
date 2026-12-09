@@ -17,8 +17,9 @@ This living roadmap tracks upcoming engineering, UI/UX, packaging, and community
 - [ ] Verify Homebrew formula updates (`packaging/homebrew/s3-hive.rb`) and macOS/Linux/Windows release artifact smoke tests.
 - [ ] Add `rustfmt` and `clippy` checks to `.github/workflows/pull-request.yml` (or verify zero warnings cleanly).
 
-### 2. UI/UX Design & Visual Polish (Web PWA + GPUI Desktop + Docs Site)
+### 2. UI/UX Design & Visual Polish (Web PWA + GPUI Desktop + iOS + Docs Site)
 - [x] Audit and refine `crates/s3-fly-server/src/web_ui.html` for restrained real-world visual craft (Linear/Finder/Stripe architectural `8px` controls, quiet neutral drop surface, ghost hover row actions, calm 3-lane switcher, dark-mode token consistency), responsive mobile/tablet breakpoints (scrollable nav pill, iconified PWA bottom bar), `:focus-visible` keyboard focus rings, and 66 ARIA/dialog/live-region semantics.
+- [x] Upgrade native iOS SwiftUI app (`ios/S3HiveApp/`) with Apple Files-style grouped inset lists, lazy cached photo thumbnails, pinch-to-zoom image viewer, native `PDFKit` & `AVKit` media previewers, inline search & sort, interactive breadcrumbs, New Folder creation, multi-select batch delete, matched-geometry lane/mode toggles, haptics, auto-dismissing notifications, and Dynamic Type / VoiceOver polish.
 - [ ] Audit `crates/s3-fly-desktop` (`everyday_views.rs`, `views.rs`, `hive_canvas.rs`) against [docs/DESIGN_LANGUAGE.md](docs/DESIGN_LANGUAGE.md) for contrast, dead-code cleanup, and live transfer feedback.
 - [x] Sync `docs/index.html` GitHub Pages landing page release badge (`v0.1.2`) and crate count (`11` pure-Rust crates) with the latest release.
 
