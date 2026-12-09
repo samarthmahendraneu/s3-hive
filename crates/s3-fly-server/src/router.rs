@@ -726,20 +726,15 @@ async fn s3_object_dispatch(
         return resp;
     }
     let resource = format!("/{bucket}/{key}");
+    // Decode AWS streaming SigV4 (`aws-chunked`) bodies (e.g. Restic/minio-go
+    // uploads) after authentication, which already accepts STREAMING-*
+    // payload hashes. Without this the framing bytes would be stored as
+    // object data.
     let body = match decode_aws_chunked_if_needed(&headers, body) {
         Ok(decoded) => decoded,
         Err(e) => return s3_err_response(e, &resource),
     };
     let version_id = query.get("versionId").map(String::as_str);
-
-    // Decode AWS streaming SigV4 (`aws-chunked`) bodies (e.g. Restic/minio-go
-    // uploads) after authentication, which already accepts STREAMING-*
-    // payload hashes. Without this the framing bytes would be stored as
-    // object data.
-    let body = match decode_aws_chunked_body(&body, &headers) {
-        Ok(decoded) => decoded,
-        Err(e) => return s3_err_response(e, &resource),
-    };
 
     // Object Tagging sub-resource
     if query.contains_key("tagging") {
@@ -1203,7 +1198,6 @@ fn decode_aws_chunked_if_needed(headers: &HeaderMap, body: Bytes) -> s3_fly_core
 
     Ok(Bytes::from(out))
 }
-}
 
 fn parse_byte_range(header: &str, total_len: usize) -> s3_fly_core::Result<(usize, usize)> {
     if total_len == 0 {
@@ -1260,25 +1254,35 @@ mod aws_chunked_tests {
         out
     }
 
+    fn streaming_headers() -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-encoding", HeaderValue::from_static("aws-chunked"));
+        headers
+    }
+
+    fn decode_stream(input: &[u8]) -> s3_fly_core::Result<Bytes> {
+        decode_aws_chunked_if_needed(&streaming_headers(), Bytes::copy_from_slice(input))
+    }
+
     #[test]
     fn decodes_multi_chunk_stream_with_signatures_and_trailer() {
         let decoded =
-            decode_aws_chunked_stream(&framed(&["Hello ", "aws-chunked", " world!"])).unwrap();
-        assert_eq!(decoded, b"Hello aws-chunked world!");
+            decode_stream(&framed(&["Hello ", "aws-chunked", " world!"])).unwrap();
+        assert_eq!(decoded.as_ref(), b"Hello aws-chunked world!");
     }
 
     #[test]
     fn empty_stream_decodes_to_empty() {
-        assert_eq!(decode_aws_chunked_stream(&framed(&[])).unwrap(), b"");
+        assert_eq!(decode_stream(&framed(&[])).unwrap(), Bytes::from_static(b""));
     }
 
     #[test]
     fn rejects_malformed_streams() {
-        assert!(decode_aws_chunked_stream(b"zz\r\nabc\r\n0\r\n\r\n").is_err());
-        assert!(decode_aws_chunked_stream(b"ffffffffffffffff;chunk-signature=00\r\nabc\r\n").is_err());
-        assert!(decode_aws_chunked_stream(b"5\r\nabc").is_err());
-        assert!(decode_aws_chunked_stream(b"3\r\nabcXX0\r\n\r\n").is_err());
-        assert!(decode_aws_chunked_stream(b"3\r\nabc\r\n").is_err());
+        assert!(decode_stream(b"zz\r\nabc\r\n0\r\n\r\n").is_err());
+        assert!(decode_stream(b"ffffffffffffffff;chunk-signature=00\r\nabc\r\n").is_err());
+        assert!(decode_stream(b"5\r\nabc").is_err());
+        assert!(decode_stream(b"3\r\nabcXX0\r\n\r\n").is_err());
+        assert!(decode_stream(b"3\r\nabc\r\n").is_err());
     }
 
     #[test]
@@ -1286,14 +1290,16 @@ mod aws_chunked_tests {
         let literal = b"3;chunk-signature=00\r\nabc\r\n0;chunk-signature=00\r\n\r\n";
         let plain = HeaderMap::new();
         assert_eq!(
-            decode_aws_chunked_body(literal, &plain).unwrap().as_ref(),
+            decode_aws_chunked_if_needed(&plain, Bytes::from_static(literal))
+                .unwrap()
+                .as_ref(),
             literal.as_slice()
         );
 
         let mut encoding = HeaderMap::new();
         encoding.insert("content-encoding", HeaderValue::from_static("aws-chunked"));
         assert_eq!(
-            decode_aws_chunked_body(literal, &encoding)
+            decode_aws_chunked_if_needed(&encoding, Bytes::from_static(literal))
                 .unwrap()
                 .as_ref(),
             b"abc".as_slice()
@@ -1305,7 +1311,7 @@ mod aws_chunked_tests {
             HeaderValue::from_static("STREAMING-AWS4-HMAC-SHA256-PAYLOAD"),
         );
         assert_eq!(
-            decode_aws_chunked_body(literal, &streaming)
+            decode_aws_chunked_if_needed(&streaming, Bytes::from_static(literal))
                 .unwrap()
                 .as_ref(),
             b"abc".as_slice()
