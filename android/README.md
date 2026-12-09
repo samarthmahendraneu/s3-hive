@@ -7,6 +7,10 @@ Runs the full pure-Rust S3-Hive storage engine (`crates/s3-fly-android` -> `libs
 - **Identity & Safety**: Zero-server Option A Cryptographic User Identity QR pairing (scan from Mac/Linux/Windows/iPhone with automatic zero-loss Private Lockbox migration), WORM immutable snapshots, PoR audits, and the Poisson-Binomial Availability Lab.
 - **Mobile Peer**: Live Android `BatteryManager` charging state and `WorkManager` overnight charging sync.
 
+## Try it with Linux
+
+Install the release APK, join a Hive created on Linux, and open a shared sample file. [Linux and Android quickstart](../docs/quickstart-linux-android.md)
+
 ## Permanent Release Keystore (Seamless In-Place Updates)
 
 By default, builds without a release keystore fall back to a temporary debug key. To ensure every future GitHub Actions APK updates cleanly in-place without uninstalling:

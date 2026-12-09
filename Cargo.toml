@@ -11,6 +11,7 @@ members = [
     "crates/s3-fly-android",
     "crates/s3-fly-server",
     "crates/s3-fly-desktop",
+    "crates/s3-hive",
 ]
 
 [workspace.package]

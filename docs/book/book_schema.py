@@ -1,6 +1,6 @@
 """
-Shared content schema for the O'Reilly-style book:
-"Designing Bio-Distributed Object Storage: Inside S3-Hive"
+Shared content schema for the technical reference:
+"S3-Hive Technical Reference (AI-Assisted Draft)"
 
 Each chapter module exports a function returning a list of Chapter dicts:
   {

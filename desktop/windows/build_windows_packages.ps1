@@ -6,9 +6,10 @@ $DistDir = Join-Path $RootDir "dist\windows"
 $PortableDir = Join-Path $DistDir "s3-hive-$Version-windows-x64"
 $DesktopExe = Join-Path $RootDir "target\release\s3-fly-desktop.exe"
 $NodeExe = Join-Path $RootDir "target\release\s3-fly-node.exe"
+$HiveExe = Join-Path $RootDir "target\release\s3-hive.exe"
 
 if (-not (Test-Path $DesktopExe)) {
-    throw "Missing $DesktopExe; run cargo build --release -p s3-fly-desktop -p s3-fly-server first."
+    throw "Missing $DesktopExe; run cargo build --release -p s3-fly-desktop -p s3-fly-server -p s3-hive first."
 }
 
 if (Test-Path $DistDir) { Remove-Item -Recurse -Force $DistDir }
@@ -18,13 +19,16 @@ Copy-Item $DesktopExe (Join-Path $PortableDir "s3-fly-desktop.exe")
 if (Test-Path $NodeExe) {
     Copy-Item $NodeExe (Join-Path $PortableDir "s3-fly-node.exe")
 }
+if (Test-Path $HiveExe) {
+    Copy-Item $HiveExe (Join-Path $PortableDir "s3-hive.exe")
+}
 Copy-Item (Join-Path $RootDir "desktop\assets\s3-hive.svg") (Join-Path $PortableDir "s3-hive.svg")
 
 @"
 S3-Hive for Windows ($Version)
 ==============================
 - Double-click s3-fly-desktop.exe to launch the native GPU-accelerated S3-Hive Desktop app.
-- Run s3-fly-node.exe --help for the headless S3-compatible storage node CLI.
+- Run s3-hive.exe --help (or s3-fly-node.exe --help) for the headless S3-compatible storage node CLI.
 - Data is stored locally in %LOCALAPPDATA%\S3-Hive (override with S3_FLY_DATA_DIR).
 "@ | Set-Content (Join-Path $PortableDir "README.txt")
 

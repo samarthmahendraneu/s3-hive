@@ -7,6 +7,7 @@ struct MobilePeerView: View {
     @State private var overnightEnabled = true
     @State private var selectedRole: MobilePeerRole = .mobile
     @State private var quotaGB: Double = 16.0
+    @State private var copiedEndpoint = false
 
     private var quotaFraction: Double {
         let cap = max(quotaGB * 1024.0 * 1024.0 * 1024.0, 1.0)
@@ -37,7 +38,7 @@ struct MobilePeerView: View {
                                 .font(.subheadline.weight(.bold))
                                 .foregroundStyle(palette.inkPrimary)
                             Text("\(engine.isCharging ? "Charging" : "Battery") \(engine.batteryPercent)% · \(engine.localShardsHosted) shards · \(formatByteSize(engine.localBytesHosted))")
-                                .font(.system(size: 11, design: .monospaced))
+                                .font(.caption2.monospaced())
                                 .foregroundStyle(palette.inkSecondary)
                         }
                         Spacer()
@@ -52,7 +53,7 @@ struct MobilePeerView: View {
                         Spacer()
                         Text("Deferred repairs: \(engine.lazyRepairsDeferred)")
                     }
-                    .font(.system(size: 11, design: .monospaced))
+                    .font(.caption2.monospaced())
                     .foregroundStyle(palette.inkSecondary)
                 }
 
@@ -121,10 +122,16 @@ struct MobilePeerView: View {
 
                         HiveButton {
                             UIPasteboard.general.string = ep
+                            HiveHaptics.success()
+                            copiedEndpoint = true
+                            Task {
+                                try? await Task.sleep(nanoseconds: 1_800_000_000)
+                                copiedEndpoint = false
+                            }
                         } label: {
-                            Label("Copy EndpointId", systemImage: "doc.on.doc")
+                            Label(copiedEndpoint ? "Copied EndpointId" : "Copy EndpointId", systemImage: copiedEndpoint ? "checkmark" : "doc.on.doc")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(palette.inkPrimary)
+                                .foregroundStyle(copiedEndpoint ? palette.statusOnline : palette.inkPrimary)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 10)
                                 .background(palette.surfaceWell)

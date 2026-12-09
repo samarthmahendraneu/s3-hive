@@ -9,6 +9,8 @@ struct SharingView: View {
     @State private var showLinkQRScanner = false
     @State private var showAdvancedJoin = false
     @State private var showCreateCircle = false
+    @State private var expandedQRGroupID: String? = nil
+    @State private var copiedGroupID: String? = nil
 
     @State private var inviteLink: String = ""
     @State private var groupName: String = ""
@@ -102,9 +104,9 @@ struct SharingView: View {
         .sheet(isPresented: $showLinkQRScanner) {
             QRScannerSheet(
                 title: "Link to Mac / iPad",
-                subtitle: "Point at your Mac's Pairing QR to unify your Private Lockbox"
+                subtitle: "Point at your Mac's Pairing QR or Circle QR"
             ) { scanned in
-                Task { await engine.linkUserIdentity(uriOrPhrase: scanned) }
+                Task { await engine.handleScannedOrDeepLink(scanned) }
             }
         }
         .onAppear {
@@ -184,48 +186,51 @@ struct SharingView: View {
                 let hasUnlinkedPeer = devs.contains {
                     !$0.is_local && ($0.owner_vault_id == nil || $0.owner_vault_id != engine.vaultOwnerID)
                 }
-                VStack(spacing: 8) {
-                    ForEach(devs) { d in
+                VStack(spacing: 0) {
+                    ForEach(Array(devs.enumerated()), id: \.element.id) { idx, d in
                         let isMine = d.is_local || (d.owner_vault_id != nil && d.owner_vault_id == engine.vaultOwnerID)
-                        HStack(spacing: 8) {
+                        HStack(spacing: 10) {
                             Circle()
                                 .fill(d.online ? palette.statusOnline : palette.statusOffline)
                                 .frame(width: 8, height: 8)
                             VStack(alignment: .leading, spacing: 1) {
                                 Text(d.device_name)
-                                    .font(.subheadline.weight(.semibold))
+                                    .font(.subheadline.weight(.medium))
                                     .foregroundStyle(palette.inkPrimary)
                                     .lineLimit(1)
                                 Text(d.online
-                                     ? (tech ? (d.transport ?? "p2p") : "Connected now")
+                                     ? (tech ? "Online · \(d.transport ?? "p2p")" : "Connected now")
                                      : "Last seen \(formatLastSeenAgo(d.last_seen))")
                                     .font(.caption2)
                                     .foregroundStyle(palette.inkSecondary)
+                                    .lineLimit(1)
                             }
-                            Spacer()
-                            LivenessPill(online: d.online)
+                            Spacer(minLength: 6)
                             Text(isMine ? "You" : (d.owner_name ?? "Member"))
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 8)
-                                .padding(.vertical, 4)
+                                .padding(.vertical, 3)
                                 .background(isMine ? palette.laneSharedTint : palette.laneLockboxTint)
                                 .foregroundStyle(isMine ? palette.laneShared : palette.laneLockbox)
                                 .clipShape(Capsule())
                         }
                         .padding(.horizontal, 12)
                         .padding(.vertical, 9)
-                        .background(palette.surfaceWell)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-
-                    if hasUnlinkedPeer {
-                        HiveButton {
-                            showLinkQRScanner = true
-                        } label: {
-                            Label(tech ? "Own one of those devices? Scan Pairing QR to Link" : "Own one of those devices? Link it", systemImage: "qrcode.viewfinder")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(palette.laneShared)
+                        if idx < devs.count - 1 {
+                            Divider().padding(.leading, 30)
                         }
+                    }
+                }
+                .background(palette.surfaceWell)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                if hasUnlinkedPeer {
+                    HiveButton {
+                        showLinkQRScanner = true
+                    } label: {
+                        Label(tech ? "Own one of those devices? Scan Pairing QR to Link" : "Own one of those devices? Link it", systemImage: "qrcode.viewfinder")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.laneShared)
                     }
                 }
             }
@@ -250,6 +255,22 @@ struct SharingView: View {
                 }
 
                 if let uri = grp.magnet_uri, !uri.isEmpty {
+                    let qrExpanded = expandedQRGroupID == grp.id
+                    let isCopied = copiedGroupID == grp.id
+                    HiveButton {
+                        withAnimation(.easeInOut(duration: 0.2)) {
+                            expandedQRGroupID = qrExpanded ? nil : grp.id
+                        }
+                    } label: {
+                        Label(qrExpanded ? "Hide QR" : "QR", systemImage: "qrcode")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(palette.inkPrimary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
+                            .background(palette.surfaceWell)
+                            .clipShape(Capsule())
+                    }
+
                     ShareLink(item: uri) {
                         Label("Share Invite", systemImage: "square.and.arrow.up")
                             .font(.caption.weight(.semibold))
@@ -264,10 +285,17 @@ struct SharingView: View {
 
                     HiveButton {
                         UIPasteboard.general.string = uri
+                        HiveHaptics.success()
+                        copiedGroupID = grp.id
+                        engine.statusBanner = "Copied invite link for '\(grp.name)'"
+                        Task {
+                            try? await Task.sleep(nanoseconds: 1_800_000_000)
+                            if copiedGroupID == grp.id { copiedGroupID = nil }
+                        }
                     } label: {
-                        Label("Copy", systemImage: "doc.on.doc")
+                        Label(isCopied ? "Copied" : "Copy", systemImage: isCopied ? "checkmark" : "doc.on.doc")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(palette.inkPrimary)
+                            .foregroundStyle(isCopied ? palette.statusOnline : palette.inkPrimary)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 9)
                             .background(palette.surface)
@@ -275,6 +303,18 @@ struct SharingView: View {
                             .overlay(Capsule().stroke(palette.rimSubtle, lineWidth: 1))
                     }
                 }
+            }
+
+            if expandedQRGroupID == grp.id, let uri = grp.magnet_uri, !uri.isEmpty {
+                let qrPayload = (grp.qr_uri?.isEmpty == false) ? (grp.qr_uri ?? uri) : uri
+                VStack(spacing: 8) {
+                    QRCodeImageView(payload: qrPayload, size: 184)
+                    Text("Scan on another iPhone or Android to join '\(grp.name)'")
+                        .font(.caption2)
+                        .foregroundStyle(palette.inkSecondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 4)
             }
         }
     }
@@ -303,7 +343,7 @@ struct SharingView: View {
 
             DisclosureGroup(tech ? "Paste invite link or join by passphrase" : "Have an invite link?", isExpanded: $showAdvancedJoin) {
                 VStack(alignment: .leading, spacing: 10) {
-                    TextField(tech ? "s3fly://join?..." : "Paste invite link", text: $inviteLink)
+                    TextField("Paste s3fly://join?... or identity link", text: $inviteLink)
                         .textFieldStyle(.roundedBorder)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
