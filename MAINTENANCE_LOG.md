@@ -4,6 +4,26 @@ Automated maintenance entries for `samarthmahendraneu/s3-hive`.
 
 ---
 
+## 2026-12-08 (Run 3) — Real-World Web PWA Design Polish & Docs Sync
+- **Branch**: `auto/2026-12-08-web-ui-craft-polish`
+- **Summary**:
+  - Redesigned `crates/s3-fly-server/src/web_ui.html` around restrained, real-world desktop/web product craft (inspired by macOS Finder, Linear, Stripe, and Tailscale):
+    - Replaced generic pill-bubble (`999px`) controls with crisp architectural `8px`/`6px` buttons, refined light & dark neutral surface ladders, `1.45` body line-height, and clean `1px` hairlines.
+    - Tamed visual noise: converted the permanent bright blue dashed dropzone into a calm neutral drop surface (lighting up on hover/dragover), replaced screaming red per-row delete pills with quiet hover-revealed `.btn-icon` / `.btn-icon-danger` ghost actions, toned down the 3-lane switcher to crisp top-accent cards, and removed hardcoded `#0071e3`/`#ffffff` inline colors that clashed in Dark Mode.
+    - Hardened responsive layout: prevented narrow-viewport topbar clipping (`52px` frosted bar, scrollable `.nav-pill`, progressive hiding of subtitle/hotkey chips) and upgraded the mobile PWA bottom tab bar with crisp SVG icons and `44px` touch targets.
+    - Upgraded accessibility: expanded ARIA/role semantics from 2 to 66 (`role="dialog"`, `aria-modal`, `aria-live="polite"` toast, `aria-current`, `aria-selected`), added `:focus-visible` outlines across all interactive controls, switched breadcrumbs/spotlight to semantic `<button>` elements, and added keyboard activation on rows, folders, and sidebar items.
+  - Synced `docs/index.html` release metadata from `V0.1.0` / `10` crates to `V0.1.2` / `11` pure-Rust crates.
+- **Verification**:
+  - `node --check` on embedded `<script>` in `web_ui.html`: passed (0 syntax errors).
+  - `cargo test --locked -p s3-fly-core -p s3-fly-storage -p s3-fly-immune -p s3-fly-cortex -p s3-fly-swarm -p s3-fly-sim -p s3-hive -p s3-fly-server --lib`: 73 passed, 0 failed.
+  - `cargo test --locked -p s3-fly-server --test s3_api`: 11 passed, 0 failed.
+  - `cargo test --locked -p s3-fly-android -p s3-fly-ios`: 2 passed, 0 failed.
+  - `cargo check --locked -p s3-fly-desktop`: passed (0 errors).
+- **Next Priority**:
+  - Clean up `s3-fly-desktop` dead-code warnings, audit desktop dark/light visual craft against `docs/DESIGN_LANGUAGE.md`, and add `Good First Issues` to `CONTRIBUTING.md`.
+
+---
+
 ## 2026-12-08 (Run 2) — S3 Conditional Requests, Byte-Range & Presigned URL Hardening
 - **Branch**: `auto/2026-12-08-s3-conditional-range-compat`
 - **Summary**:
