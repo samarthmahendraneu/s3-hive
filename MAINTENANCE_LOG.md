@@ -1,0 +1,37 @@
+# S3-Hive Daily Maintenance Log
+
+Automated maintenance entries for `samarthmahendraneu/s3-hive`.
+
+---
+
+## 2026-12-08 (Run 2) — S3 Conditional Requests, Byte-Range & Presigned URL Hardening
+- **Branch**: `auto/2026-12-08-s3-conditional-range-compat`
+- **Summary**:
+  - Implemented full RFC 9110 §13.2.2 conditional read evaluation (`If-Match`, `If-Unmodified-Since`, `If-None-Match`, `If-Modified-Since`) on both S3 `GET` and `HEAD` (and `/_fly/objects/*`) in `crates/s3-fly-server/src/router.rs`, evaluated in O(1) against object metadata before decoding erasure shards.
+  - Added strong vs. weak ETag list matching (`*`, comma-separated lists, `W/"..."`), RFC 9110 HTTP-date parsing (IMF-fixdate, RFC 850, asctime), and `If-Range` support for resumable partial downloads.
+  - Added AWS S3 conditional write support (`PUT` with `If-None-Match` and `If-Match`) and enforced viewer visibility checks before range parsing to prevent range-probing unauthorized objects.
+  - Added RFC 9110 `Content-Range: bytes */<size>` header to `416 Range Not Satisfiable` responses and trimmed range spec whitespace cleanly.
+  - Hardened `verify_presigned_query` in `crates/s3-fly-core/src/crypto.rs` to validate `X-Amz-Expires` bounds (`1..=604800`) and credential scope (`s3/aws4_request`).
+  - Added 3 unit tests in `crates/s3-fly-server/src/router.rs`, expanded presigned unit tests in `crates/s3-fly-core/src/crypto.rs`, and added `s3_conditional_headers_ranges_multipart_and_presign_edge_cases` in `crates/s3-fly-server/tests/s3_api.rs` covering conditional `GET`/`HEAD`/`PUT`, byte-range/`If-Range`/`416`, multipart `ListParts`/`AbortMultipartUpload`, and strict-auth presigned URL edge cases.
+- **Verification**:
+  - `cargo test --locked -p s3-fly-core -p s3-fly-storage -p s3-fly-immune -p s3-fly-cortex -p s3-fly-swarm -p s3-fly-sim -p s3-hive -p s3-fly-server --lib`: 73 passed, 0 failed (`core` 31, `cortex` 2, `immune` 2, `server` lib 9, `sim` 1, `storage` 11, `swarm` 17, `s3-hive` 0).
+  - `cargo test --locked -p s3-fly-server --test s3_api`: 11 passed, 0 failed (requires local loopback socket binding).
+  - `cargo test --locked -p s3-fly-android -p s3-fly-ios`: 2 passed, 0 failed.
+  - `cargo check --locked -p s3-fly-desktop`: passed (0 errors; 3 pre-existing `dead_code` warnings).
+- **Next Priority**:
+  - Audit and polish `crates/s3-fly-server/src/web_ui.html` for responsive mobile/tablet breakpoints, `:focus-visible` keyboard focus rings, ARIA landmarks/modal semantics, and narrow-viewport topbar overflow protection.
+
+---
+
+## 2026-12-08 — Initial Autonomous Maintainer Bootstrap & Baseline Verification
+- **Branch**: `auto/2026-12-08-bootstrap-maintainer-roadmap`
+- **Summary**:
+  - Cloned repository and audited workspace structure (11 Rust crates, GPUI desktop app, Android/iOS native apps, GitHub Pages site, and CI workflows).
+  - Created [ROADMAP.md](ROADMAP.md) capturing current `v0.1.2` baseline, packaging/CI goals, UI/UX polish tracks across Web PWA & GPUI Desktop, S3 compatibility hardening, and contributor onboarding tasks.
+  - Created [OUTREACH_LOG.md](OUTREACH_LOG.md) with a cadence policy (minimum 7 days between Reddit posts) and a ready-to-review launch/contributor outreach draft tailored for `r/rust`, `r/selfhosted`, and `r/opensource`.
+- **Verification**:
+  - Portable unit tests (`s3-fly-core`, `s3-fly-cortex`, `s3-fly-immune`, `s3-fly-server` lib, `s3-fly-android`, `s3-fly-ios`, `s3-fly-sim`, `s3-fly-storage`, `s3-fly-swarm`): all passed (72 tests).
+  - HTTP integration suite (`cargo test --locked -p s3-fly-server --test s3_api`): 10 passed, 0 failed (requires local loopback socket binding).
+  - Desktop GPUI build check (`cargo check --locked -p s3-fly-desktop`): passed with 3 `dead_code` warnings (`action_hot_add_host`, `action_create_group`, `render_3d_layered_badge`, `render_3d_upload_prism`).
+- **Next Priority**:
+  - Add `.github/ISSUE_TEMPLATE/` and a `Good First Issues` onboarding list in `CONTRIBUTING.md`, or run `cargo clippy` / UI audit on `web_ui.html` and `s3-fly-desktop`.
