@@ -172,6 +172,7 @@ struct HiveGroupItem: Identifiable, Codable, Hashable {
     let total_devices: Int?
     let buckets: [String]?
     let magnet_uri: String?
+    let qr_uri: String?
     let storage: HiveGroupStorage?
     let devices: [HiveGroupDevice]?
 }

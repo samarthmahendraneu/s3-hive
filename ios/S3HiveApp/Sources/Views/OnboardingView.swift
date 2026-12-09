@@ -24,19 +24,55 @@ struct OnboardingView: View {
                     .foregroundStyle(palette.inkSecondary)
                     .multilineTextAlignment(.center)
 
-                HiveCard {
-                    ForEach([
-                        "Encrypted on your iPhone before anything leaves it",
-                        "Works over home Wi-Fi or 5G with no monthly cloud fee",
-                        "Zero accounts needed, join with one QR scan",
-                    ], id: \.self) { point in
-                        HStack(alignment: .center, spacing: 10) {
-                            Circle()
-                                .fill(palette.statusOnline)
-                                .frame(width: 7, height: 7)
-                            Text(point)
-                                .font(.footnote)
-                                .foregroundStyle(palette.inkPrimary)
+                HiveGroupedContainer {
+                    let features: [(String, Color, Color, String, String)] = [
+                        (
+                            "lock.shield.fill",
+                            palette.laneLockbox,
+                            palette.laneLockboxTint,
+                            "Zero-Knowledge Private Vault",
+                            "Encrypted on your iPhone before anything leaves."
+                        ),
+                        (
+                            "wifi",
+                            palette.laneShared,
+                            palette.laneSharedTint,
+                            "Home Wi-Fi & 5G P2P Sync",
+                            "Pool your Macs, NAS, and phones with zero monthly cloud rent."
+                        ),
+                        (
+                            "qrcode.viewfinder",
+                            palette.statusOnline,
+                            palette.statusOnlineTint,
+                            "No Accounts Required",
+                            "Join a family Circle or pair your Mac with one QR scan."
+                        ),
+                    ]
+                    ForEach(Array(features.enumerated()), id: \.offset) { idx, item in
+                        HStack(alignment: .center, spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(item.2)
+                                    .frame(width: 36, height: 36)
+                                Image(systemName: item.0)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(item.1)
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(item.3)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(palette.inkPrimary)
+                                Text(item.4)
+                                    .font(.caption)
+                                    .foregroundStyle(palette.inkSecondary)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 12)
+                        if idx < features.count - 1 {
+                            Divider()
+                                .padding(.leading, 62)
                         }
                     }
                 }
