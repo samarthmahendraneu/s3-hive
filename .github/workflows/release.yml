@@ -1,4 +1,4 @@
-name: Release Binaries (Desktop + Android + iOS)
+name: Release Binaries (Desktop + Android + iOS + GHCR)
 
 on:
   push:
@@ -7,12 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to publish (e.g. v0.1.0)'
+        description: 'Release tag to publish (e.g. v0.1.2)'
         required: true
         type: string
 
 permissions:
   contents: write
+  packages: write
 
 jobs:
   desktop:
@@ -30,18 +31,78 @@ jobs:
     uses: ./.github/workflows/ios-build.yml
     secrets: inherit
 
+  docker-ghcr:
+    name: Build & Push Multi-Arch GHCR Docker Image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        env:
+          DOCKER_METADATA_VERSION: ${{ github.event.inputs.tag || github.ref_name }}
+        with:
+          images: ghcr.io/samarthmahendraneu/s3-hive
+          tags: |
+            type=semver,pattern={{version}},value=${{ github.event.inputs.tag || github.ref_name }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ github.event.inputs.tag || github.ref_name }}
+            type=raw,value=latest
+
+      - name: Build and push multi-arch container image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
   publish-release:
     name: Publish GitHub Release
     runs-on: ubuntu-24.04
-    needs: [desktop, android, ios]
-    if: ${{ always() && !cancelled() && (needs.desktop.result == 'success' || needs.android.result == 'success' || needs.ios.result == 'success') }}
+    needs: [desktop, android, ios, docker-ghcr]
+    if: ${{ always() && !cancelled() && (needs.desktop.result == 'success' || needs.android.result == 'success' || needs.ios.result == 'success' || needs.docker-ghcr.result == 'success') }}
 
     steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
       - name: Download all platform build artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-assets
           merge-multiple: true
+
+      - name: Render Homebrew formula for release tag
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x scripts/render_homebrew_formula.sh
+          if ./scripts/render_homebrew_formula.sh "$TAG" "" "release-assets/s3-hive.rb"; then
+            echo "Rendered release-assets/s3-hive.rb for ${TAG}"
+          else
+            echo "Warning: unable to fetch source tarball yet for ${TAG}; skipping formula rendering" >&2
+          fi
 
       - name: Generate SHA256SUMS.txt and verify artifacts
         shell: bash
@@ -63,24 +124,28 @@ jobs:
           DESKTOP_STATUS: ${{ needs.desktop.result }}
           ANDROID_STATUS: ${{ needs.android.result }}
           IOS_STATUS: ${{ needs.ios.result }}
+          DOCKER_STATUS: ${{ needs.docker-ghcr.result }}
         shell: bash
         run: |
           cat > release-notes.md <<EOF
           ## S3-Hive ${TAG}
 
-          One-click native binaries for desktop and mobile (no GitHub sign-in or CI artifact lookup required).
+          One-click native binaries and container images for desktop, server, and mobile (no GitHub sign-in or CI artifact lookup required).
 
-          | Platform | Package(s) | Notes |
+          | Platform | Package(s) / Pull | Notes |
           |---|---|---|
-          | **macOS (Apple Silicon)** | \`S3-Hive-macOS-arm64.zip\` | Extract and drag \`S3-Hive.app\` to Applications |
-          | **Linux (x86_64)** | \`.deb\` package & \`.tar.gz\` portable bundle | Includes \`s3-fly-desktop\` GUI + \`s3-fly-node\` CLI |
-          | **Windows (x86_64)** | Setup \`.exe\` installer & portable \`.zip\` | Native DirectX 11 app + \`s3-fly-node.exe\` CLI |
-          | **Android** | \`S3Hive-Android-0.1.0.apk\` | Signed with the permanent release keystore |
+          | **Docker (amd64 + arm64)** | \`docker pull ghcr.io/samarthmahendraneu/s3-hive:${TAG}\` | Exposes \`s3-hive\` and \`s3-fly-node\` on port 9000 |
+          | **Homebrew Formula** | \`s3-hive.rb\` (attached below) | Ready for \`brew install samarthmahendraneu/tap/s3-hive\` |
+          | **macOS (Apple Silicon)** | \`S3-Hive-macOS-arm64.zip\` | Extract and drag \`S3-Hive.app\` to Applications (unsigned: run \`xattr -cr /Applications/S3-Hive.app\` on first launch) |
+          | **Linux (x86_64)** | \`.deb\` package & \`.tar.gz\` portable bundle | Includes \`s3-fly-desktop\`, \`s3-hive\`, and \`s3-fly-node\` |
+          | **Windows (x86_64)** | Setup \`.exe\` installer & portable \`.zip\` | Native DirectX 11 app + \`s3-hive.exe\` / \`s3-fly-node.exe\` CLI |
+          | **Android** | Android release \`.apk\` | Signed release APK for in-place upgrades |
           | **iOS / iPadOS** | \`S3HiveApp-unsigned.ipa\` & \`S3HiveCore.xcframework.zip\` | Sideload with AltStore / SideStore / Sideloadly ([iOS guide](https://github.com/samarthmahendraneu/s3-hive/blob/main/ios/README.md)) |
           | **Checksums** | \`SHA256SUMS.txt\` | Verify downloads with \`sha256sum -c SHA256SUMS.txt\` |
 
           ### Build job status
           - Desktop (macOS / Linux / Windows): \`${DESKTOP_STATUS}\`
+          - Docker (GHCR multi-arch): \`${DOCKER_STATUS}\`
           - Android (Signed APK): \`${ANDROID_STATUS}\`
           - iOS (IPA + XCFramework): \`${IOS_STATUS}\`
 
@@ -105,4 +170,32 @@ jobs:
               --title "S3-Hive $TAG" \
               --notes-file release-notes.md \
               --latest
+          fi
+
+      - name: Update Homebrew tap repository (when HOMEBREW_TAP_TOKEN is configured)
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "${HOMEBREW_TAP_TOKEN:-}" ]; then
+            echo "HOMEBREW_TAP_TOKEN secret not set; skipping Homebrew tap push."
+            exit 0
+          fi
+          if [ ! -f release-assets/s3-hive.rb ]; then
+            echo "No rendered release-assets/s3-hive.rb found; skipping tap push." >&2
+            exit 0
+          fi
+          TAP_DIR="${RUNNER_TEMP}/homebrew-tap"
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/samarthmahendraneu/homebrew-tap.git" "${TAP_DIR}"
+          mkdir -p "${TAP_DIR}/Formula"
+          cp release-assets/s3-hive.rb "${TAP_DIR}/Formula/s3-hive.rb"
+          cd "${TAP_DIR}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet; then
+            git add Formula/s3-hive.rb
+            git commit -m "s3-hive ${TAG}"
+            git push origin HEAD
           fi

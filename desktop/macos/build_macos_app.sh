@@ -8,9 +8,10 @@ DIST_DIR="${ROOT_DIR}/dist/macos"
 APP_DIR="${DIST_DIR}/S3-Hive.app"
 DESKTOP_BIN="${ROOT_DIR}/target/release/s3-fly-desktop"
 NODE_BIN="${ROOT_DIR}/target/release/s3-fly-node"
+HIVE_BIN="${ROOT_DIR}/target/release/s3-hive"
 
 if [[ ! -f "${DESKTOP_BIN}" ]]; then
-  echo "Missing ${DESKTOP_BIN}; run cargo build --release -p s3-fly-desktop -p s3-fly-server first." >&2
+  echo "Missing ${DESKTOP_BIN}; run cargo build --release -p s3-fly-desktop -p s3-fly-server -p s3-hive first." >&2
   exit 1
 fi
 
@@ -20,6 +21,9 @@ mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
 install -m 0755 "${DESKTOP_BIN}" "${APP_DIR}/Contents/MacOS/s3-fly-desktop"
 if [[ -f "${NODE_BIN}" ]]; then
   install -m 0755 "${NODE_BIN}" "${APP_DIR}/Contents/MacOS/s3-fly-node"
+fi
+if [[ -f "${HIVE_BIN}" ]]; then
+  install -m 0755 "${HIVE_BIN}" "${APP_DIR}/Contents/MacOS/s3-hive"
 fi
 install -m 0644 "${ROOT_DIR}/desktop/assets/s3-hive.svg" "${APP_DIR}/Contents/Resources/s3-hive.svg"
 
@@ -50,7 +54,33 @@ cat > "${APP_DIR}/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
+# Sign bundle cleanly before archiving: Developer ID if configured, otherwise ad-hoc so
+# Apple Silicon Gatekeeper does not treat unsigned binaries as corrupt/damaged.
+if command -v codesign >/dev/null 2>&1; then
+  if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+    codesign --force --deep --options runtime --timestamp --sign "${APPLE_SIGNING_IDENTITY}" "${APP_DIR}"
+  else
+    codesign --force --deep --sign - "${APP_DIR}"
+  fi
+  codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
+fi
+
 ZIP_OUT="${DIST_DIR}/S3-Hive-macOS-${ARCH}.zip"
-(cd "${DIST_DIR}" && zip -r -y "${ZIP_OUT}" S3-Hive.app)
+if command -v ditto >/dev/null 2>&1; then
+  ditto -c -k --sequesterRsrc --keepParent "${APP_DIR}" "${ZIP_OUT}"
+else
+  (cd "${DIST_DIR}" && zip -r -y "${ZIP_OUT}" S3-Hive.app)
+fi
+
+if [[ -n "${APPLE_SIGNING_IDENTITY:-}" && -n "${APPLE_NOTARY_PROFILE:-}" ]] && command -v xcrun >/dev/null 2>&1; then
+  xcrun notarytool submit "${ZIP_OUT}" --keychain-profile "${APPLE_NOTARY_PROFILE}" --wait
+  xcrun stapler staple "${APP_DIR}"
+  if command -v ditto >/dev/null 2>&1; then
+    ditto -c -k --sequesterRsrc --keepParent "${APP_DIR}" "${ZIP_OUT}"
+  else
+    (cd "${DIST_DIR}" && zip -r -y "${ZIP_OUT}" S3-Hive.app)
+  fi
+fi
+
 echo "Built macOS app bundle archive: ${ZIP_OUT}"
 ls -lh "${ZIP_OUT}"

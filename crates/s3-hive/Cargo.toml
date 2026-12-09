@@ -1,0 +1,20 @@
+[package]
+name = "s3-hive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Self-hosted, peer-to-peer S3-compatible object storage in pure Rust with Reed-Solomon erasure coding"
+readme = "../../README.md"
+keywords = ["s3", "storage", "p2p", "erasure-coding", "self-hosted"]
+categories = ["command-line-utilities", "network-programming"]
+
+[[bin]]
+name = "s3-hive"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+s3-fly-server.workspace = true
+tokio.workspace = true

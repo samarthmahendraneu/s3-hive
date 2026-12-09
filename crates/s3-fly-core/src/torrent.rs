@@ -87,6 +87,60 @@ impl GroupMagnet {
         uri
     }
 
+    /// Compact QR-safe invite URI guaranteed to fit inside `QrMatrix`'s Version 12 (367-byte) ceiling.
+    /// Keeps up to 2 iroh peer IDs and 1 preferred non-loopback tracker URL so multi-device swarms
+    /// always render a scannable QR code on Desktop, Web UI, and Mobile.
+    pub fn to_qr_uri(&self) -> String {
+        const QR_BYTE_LIMIT: usize = 367;
+        let base_for_name = |name: &str| {
+            let dn = utf8_percent_encode(name, NON_ALPHANUMERIC).to_string();
+            format!(
+                "s3fly://join?xt=urn:s3fly:{}&dn={dn}&sk={}",
+                self.group_id, self.secret_b64
+            )
+        };
+        let mut uri = base_for_name(&self.display_name);
+        if uri.len() > QR_BYTE_LIMIT {
+            let mut short_name = String::new();
+            for ch in self.display_name.chars() {
+                short_name.push(ch);
+                let cand = base_for_name(&short_name);
+                if cand.len() > QR_BYTE_LIMIT {
+                    short_name.pop();
+                    break;
+                }
+                uri = cand;
+            }
+        }
+
+        for ir in self
+            .iroh_peers
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .take(2)
+        {
+            let param = format!("&ir={}", utf8_percent_encode(ir, NON_ALPHANUMERIC));
+            if uri.len() + param.len() <= QR_BYTE_LIMIT {
+                uri.push_str(&param);
+            }
+        }
+
+        let preferred_tracker = self
+            .trackers
+            .iter()
+            .map(|s| s.trim())
+            .find(|s| !s.is_empty() && !s.contains("127.0.0.1") && !s.contains("localhost"))
+            .or_else(|| self.trackers.iter().map(|s| s.trim()).find(|s| !s.is_empty()));
+        if let Some(tr) = preferred_tracker {
+            let param = format!("&tr={}", utf8_percent_encode(tr, NON_ALPHANUMERIC));
+            if uri.len() + param.len() <= QR_BYTE_LIMIT {
+                uri.push_str(&param);
+            }
+        }
+        uri
+    }
+
     pub fn parse(raw: &str) -> Result<Self> {
         let trimmed = raw.trim();
         let query = trimmed
@@ -720,5 +774,28 @@ mod tests {
         assert_eq!(grp.sse_key_for_epoch(1).decrypt(b"aad", &ct_e1, &n_e1).unwrap(), b"before revocation");
         let (ct_e2, n_e2) = grp.sse_key_for_epoch(2).encrypt(b"aad2", b"after revocation").unwrap();
         assert!(k_epoch1.decrypt(b"aad2", &ct_e2, &n_e2).is_err());
+
+        // Large multi-peer magnets still produce compact, valid QR URIs <= 367 bytes
+        let big_magnet = GroupMagnet {
+            group_id: g_a.id.clone(),
+            display_name: "Mahendra Extended Family Swarm With Many Nodes".to_string(),
+            secret_b64: g_a.secret_b64.clone(),
+            iroh_peers: vec![
+                "6f1a9c2b3d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcd".into(),
+                "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809".into(),
+                "99887766554433221100ffeeddccbbaa99887766554433221100ffeeddccbbaa".into(),
+            ],
+            trackers: vec![
+                "http://127.0.0.1:9000".into(),
+                "http://192.168.1.42:9000".into(),
+                "http://100.64.0.12:9000".into(),
+            ],
+        };
+        let qr_uri = big_magnet.to_qr_uri();
+        assert!(qr_uri.len() <= 367, "qr_uri len {} > 367", qr_uri.len());
+        assert!(crate::QrMatrix::encode_bytes(qr_uri.as_bytes()).is_ok());
+        let reparsed = GroupMagnet::parse(&qr_uri).unwrap();
+        assert_eq!(reparsed.group_id, big_magnet.group_id);
+        assert_eq!(reparsed.secret_b64, big_magnet.secret_b64);
     }
 }
