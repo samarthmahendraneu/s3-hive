@@ -1,5 +1,62 @@
+import AVKit
+import PDFKit
 import SwiftUI
 import UIKit
+
+enum HiveHaptics {
+    static func light() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    static func selection() {
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+
+    static func success() {
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    }
+
+    static func warning() {
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+    }
+}
+
+/// Lightweight bounded in-memory thumbnail cache for decrypted image previews in List & Grid views.
+@MainActor
+final class HiveThumbnailCache {
+    static let shared = HiveThumbnailCache()
+    private let cache: NSCache<NSString, UIImage> = {
+        let c = NSCache<NSString, UIImage>()
+        c.countLimit = 48
+        c.totalCostLimit = 24 * 1024 * 1024
+        return c
+    }()
+
+    func image(for key: String) -> UIImage? {
+        cache.object(forKey: key as NSString)
+    }
+
+    func store(_ image: UIImage, for key: String) {
+        let cost = Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+        cache.setObject(image, forKey: key as NSString, cost: max(cost, 1))
+    }
+
+    func remove(for key: String) {
+        cache.removeObject(forKey: key as NSString)
+    }
+
+    static func downsample(data: Data, maxDimension: CGFloat = 180) -> UIImage? {
+        guard let original = UIImage(data: data) else { return nil }
+        let maxSide = max(original.size.width, original.size.height)
+        guard maxSide > maxDimension, maxSide > 0 else { return original }
+        let scale = maxDimension / maxSide
+        let targetSize = CGSize(width: original.size.width * scale, height: original.size.height * scale)
+        let renderer = UIGraphicsImageRenderer(size: targetSize)
+        return renderer.image { _ in
+            original.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+    }
+}
 
 enum UiMode: String, CaseIterable, Identifiable {
     case everyday
@@ -97,14 +154,17 @@ struct HivePressButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
-        let opacity = if !isEnabled {
-            0.5
+        let opacity: Double = if !isEnabled {
+            0.45
         } else if configuration.isPressed {
-            0.7
+            0.84
         } else {
             1.0
         }
-        return configuration.label.opacity(opacity)
+        return configuration.label
+            .scaleEffect(configuration.isPressed ? 0.975 : 1.0)
+            .opacity(opacity)
+            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)
     }
 }
 
@@ -119,12 +179,148 @@ struct HiveButton<Label: View>: View {
 
     var body: some View {
         Button {
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            HiveHaptics.light()
             action()
         } label: {
             label
         }
         .buttonStyle(HivePressButtonStyle())
+    }
+}
+
+/// Native iOS inset-grouped list container (Apple Files / Settings style) with clean hairline edges.
+struct HiveGroupedContainer<Content: View>: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @EnvironmentObject private var engine: HiveEngine
+    let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    var body: some View {
+        let palette = HivePalette.forScheme(colorScheme)
+        let radius: CGFloat = engine.uiMode == .tech ? 12 : 14
+        VStack(alignment: .leading, spacing: 0) {
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(palette.surface)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .stroke(palette.rimSubtle, lineWidth: 1)
+        )
+    }
+}
+
+struct HiveSectionHeader: View {
+    let title: String
+    var detail: String? = nil
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let palette = HivePalette.forScheme(colorScheme)
+        HStack(alignment: .firstTextBaseline) {
+            Text(title.uppercased())
+                .font(.caption2.weight(.semibold))
+                .tracking(0.6)
+                .foregroundStyle(palette.inkSecondary)
+            Spacer()
+            if let detail {
+                Text(detail)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(palette.inkSecondary)
+            }
+        }
+        .padding(.horizontal, 4)
+    }
+}
+
+/// Pinch-to-zoom + double-tap image viewer for decrypted photos.
+struct ZoomableImageView: View {
+    let image: UIImage
+    @State private var scale: CGFloat = 1.0
+    @State private var lastScale: CGFloat = 1.0
+
+    var body: some View {
+        GeometryReader { geo in
+            ScrollView([.horizontal, .vertical], showsIndicators: false) {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(
+                        width: max(geo.size.width, geo.size.width * scale),
+                        height: max(geo.size.height, geo.size.height * scale)
+                    )
+                    .gesture(
+                        MagnificationGesture()
+                            .onChanged { value in
+                                scale = min(max(lastScale * value, 1.0), 5.0)
+                            }
+                            .onEnded { _ in
+                                lastScale = scale
+                            }
+                    )
+                    .onTapGesture(count: 2) {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                            if scale > 1.05 {
+                                scale = 1.0
+                                lastScale = 1.0
+                            } else {
+                                scale = 2.2
+                                lastScale = 2.2
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+/// Native PDFKit document viewer for decrypted PDFs.
+struct NativePDFKitView: UIViewRepresentable {
+    let data: Data
+
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.backgroundColor = .clear
+        view.document = PDFDocument(data: data)
+        return view
+    }
+
+    func updateUIView(_ uiView: PDFView, context: Context) {
+        if uiView.document == nil {
+            uiView.document = PDFDocument(data: data)
+        }
+    }
+}
+
+/// Native AVKit player backed by a decrypted temporary media URL.
+struct TempMediaPlayerView: View {
+    let url: URL
+    @State private var player: AVPlayer?
+
+    var body: some View {
+        Group {
+            if let player {
+                VideoPlayer(player: player)
+            } else {
+                ProgressView("Preparing media…")
+            }
+        }
+        .onAppear {
+            if player == nil {
+                player = AVPlayer(url: url)
+            }
+        }
+        .onDisappear {
+            player?.pause()
+            player = nil
+        }
     }
 }
 
@@ -207,25 +403,34 @@ struct HiveCard<Content: View>: View {
 struct ModeSegmentedToggle: View {
     @Binding var mode: UiMode
     @Environment(\.colorScheme) private var colorScheme
+    @Namespace private var thumbNamespace
 
     var body: some View {
         let palette = HivePalette.forScheme(colorScheme)
         HStack(spacing: 4) {
             ForEach(UiMode.allCases) { item in
                 let selected = mode == item
-                HiveButton {
-                    withAnimation(.easeInOut(duration: 0.24)) {
+                Button {
+                    guard mode != item else { return }
+                    HiveHaptics.selection()
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
                         mode = item
                     }
                 } label: {
                     Text(item == .everyday ? "Everyday" : "Tech / Pro")
-                        .font(.subheadline.weight(selected ? .bold : .medium))
+                        .font(.subheadline.weight(selected ? .semibold : .medium))
                         .foregroundStyle(selected ? palette.onAccentPrimary : palette.inkSecondary)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 9)
-                        .background(selected ? palette.accentPrimary : Color.clear)
-                        .clipShape(Capsule())
+                        .background {
+                            if selected {
+                                Capsule()
+                                    .fill(palette.accentPrimary)
+                                    .matchedGeometryEffect(id: "mode-thumb", in: thumbNamespace)
+                            }
+                        }
                 }
+                .buttonStyle(.plain)
             }
         }
         .padding(4)
@@ -378,8 +583,9 @@ struct HiveTopBar: View {
         let tech = engine.uiMode == .tech
         let activeGroup = engine.groups.first { $0.id == engine.selectedGroupID } ?? engine.groups.first
         let hiveLabel = activeGroup?.name ?? humanizeSpaceName(engine.selectedBucket)
-        let onlineCount = activeGroup?.online_devices ?? max(1, engine.nodes.count)
-        let totalCount = activeGroup?.total_devices ?? max(1, engine.nodes.count)
+        let fallbackCount = engine.isBooted ? max(1, engine.nodes.count) : 0
+        let onlineCount = activeGroup?.online_devices ?? fallbackCount
+        let totalCount = activeGroup?.total_devices ?? fallbackCount
 
         HStack(spacing: 10) {
             HiveButton(action: onOpenHiveSwitcher) {
@@ -412,7 +618,7 @@ struct HiveTopBar: View {
                     Text(tech
                          ? "TECH · \(engine.localShardsHosted) SHARDS"
                          : (totalCount > 1 ? "\(onlineCount)/\(totalCount) Online" : (engine.isP2POnline ? "Ready" : "Local")))
-                        .font(tech ? .system(size: 11, weight: .semibold, design: .monospaced) : .caption.weight(.semibold))
+                        .font(tech ? .caption2.weight(.semibold).monospaced() : .caption.weight(.semibold))
                         .foregroundStyle(palette.inkPrimary)
                         .lineLimit(1)
                     Image(systemName: "slider.horizontal.3")
@@ -425,10 +631,16 @@ struct HiveTopBar: View {
                 .clipShape(Capsule())
                 .overlay(Capsule().stroke(palette.rimSubtle, lineWidth: 1))
             }
+            .accessibilityLabel("Backup status and app mode")
         }
         .padding(.horizontal, tech ? 16 : 20)
         .padding(.vertical, 8)
         .background(palette.canvas)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(palette.rimSubtle)
+                .frame(height: 0.5)
+        }
     }
 }
 
@@ -521,8 +733,9 @@ struct QuickStatusAndModeSheet: View {
         let palette = HivePalette.forScheme(colorScheme)
         let tech = engine.uiMode == .tech
         let activeGroup = engine.groups.first { $0.id == engine.selectedGroupID } ?? engine.groups.first
-        let onlineCount = activeGroup?.online_devices ?? max(1, engine.nodes.count)
-        let totalCount = activeGroup?.total_devices ?? max(1, engine.nodes.count)
+        let fallbackCount = engine.isBooted ? max(1, engine.nodes.count) : 0
+        let onlineCount = activeGroup?.online_devices ?? fallbackCount
+        let totalCount = activeGroup?.total_devices ?? fallbackCount
 
         NavigationStack {
             VStack(alignment: .leading, spacing: 16) {

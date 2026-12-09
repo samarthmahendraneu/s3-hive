@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Sync
@@ -230,7 +231,7 @@ fun SharingScreen(
                         OutlinedTextField(
                             value = inviteLink,
                             onValueChange = { inviteLink = it },
-                            label = { Text(if (tech) "Paste s3fly://join?... URI" else "Paste invite link") },
+                            label = { Text("Paste s3fly://join?... or identity link") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth(),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
@@ -392,6 +393,7 @@ private fun HiveGroupCard(
     val hasUnlinkedOtherDevice = group.devices.any { dev ->
         !dev.isLocal && (dev.ownerVaultId == null || dev.ownerVaultId != myVaultId)
     }
+    var showQr by remember(group.id) { mutableStateOf(false) }
 
     HiveCard {
         Row(
@@ -532,6 +534,16 @@ private fun HiveGroupCard(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OutlinedButton(
+                onClick = withTapFeedback { showQr = !showQr },
+                shape = CircleShape,
+                border = BorderStroke(1.dp, colors.rimSubtle),
+                modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+            ) {
+                Icon(Icons.Default.QrCode2, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(if (showQr) "Hide" else "QR")
+            }
+            OutlinedButton(
                 onClick = withTapFeedback(onShareInvite),
                 shape = CircleShape,
                 border = BorderStroke(1.dp, colors.rimSubtle),
@@ -552,6 +564,26 @@ private fun HiveGroupCard(
                 Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Copy")
+            }
+        }
+
+        AnimatedVisibility(visible = showQr) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                QrCodeCardImage(
+                    payload = group.qrUri.ifBlank { group.magnetUri },
+                    size = 190.dp,
+                )
+                Text(
+                    text = "Scan on iPhone or Android to join '${group.name}'",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.inkSecondary,
+                )
             }
         }
 

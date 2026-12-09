@@ -1,3 +1,4 @@
+pub mod cli;
 pub mod router;
 pub mod web_auth;
 pub mod web_ui;

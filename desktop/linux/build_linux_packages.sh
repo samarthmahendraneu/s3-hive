@@ -10,9 +10,10 @@ STAGE_TAR="${DIST_DIR}/s3-hive-${VERSION}-linux-${ARCH}"
 
 DESKTOP_BIN="${ROOT_DIR}/target/release/s3-fly-desktop"
 NODE_BIN="${ROOT_DIR}/target/release/s3-fly-node"
+HIVE_BIN="${ROOT_DIR}/target/release/s3-hive"
 
 if [[ ! -f "${DESKTOP_BIN}" ]]; then
-  echo "Missing ${DESKTOP_BIN}; run cargo build --release -p s3-fly-desktop -p s3-fly-server first." >&2
+  echo "Missing ${DESKTOP_BIN}; run cargo build --release -p s3-fly-desktop -p s3-fly-server -p s3-hive first." >&2
   exit 1
 fi
 
@@ -27,6 +28,9 @@ mkdir -p "${STAGE_DEB}/DEBIAN" \
 install -m 0755 "${DESKTOP_BIN}" "${STAGE_DEB}/usr/bin/s3-fly-desktop"
 if [[ -f "${NODE_BIN}" ]]; then
   install -m 0755 "${NODE_BIN}" "${STAGE_DEB}/usr/bin/s3-fly-node"
+fi
+if [[ -f "${HIVE_BIN}" ]]; then
+  install -m 0755 "${HIVE_BIN}" "${STAGE_DEB}/usr/bin/s3-hive"
 fi
 install -m 0644 "${ROOT_DIR}/desktop/linux/s3-hive.desktop" \
   "${STAGE_DEB}/usr/share/applications/s3-hive.desktop"
@@ -57,6 +61,9 @@ install -m 0755 "${DESKTOP_BIN}" "${STAGE_TAR}/s3-fly-desktop"
 if [[ -f "${NODE_BIN}" ]]; then
   install -m 0755 "${NODE_BIN}" "${STAGE_TAR}/s3-fly-node"
 fi
+if [[ -f "${HIVE_BIN}" ]]; then
+  install -m 0755 "${HIVE_BIN}" "${STAGE_TAR}/s3-hive"
+fi
 install -m 0644 "${ROOT_DIR}/desktop/linux/s3-hive.desktop" "${STAGE_TAR}/s3-hive.desktop"
 install -m 0644 "${ROOT_DIR}/desktop/assets/s3-hive.svg" "${STAGE_TAR}/s3-hive.svg"
 cat > "${STAGE_TAR}/install-local.sh" <<'EOF'
@@ -67,6 +74,9 @@ mkdir -p "${HOME}/.local/bin" "${HOME}/.local/share/applications" "${HOME}/.loca
 install -m 0755 "${HERE}/s3-fly-desktop" "${HOME}/.local/bin/s3-fly-desktop"
 if [[ -f "${HERE}/s3-fly-node" ]]; then
   install -m 0755 "${HERE}/s3-fly-node" "${HOME}/.local/bin/s3-fly-node"
+fi
+if [[ -f "${HERE}/s3-hive" ]]; then
+  install -m 0755 "${HERE}/s3-hive" "${HOME}/.local/bin/s3-hive"
 fi
 sed "s|Exec=/usr/bin/s3-fly-desktop|Exec=${HOME}/.local/bin/s3-fly-desktop|" "${HERE}/s3-hive.desktop" \
   > "${HOME}/.local/share/applications/s3-hive.desktop"
