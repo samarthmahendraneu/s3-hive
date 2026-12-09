@@ -176,6 +176,7 @@ impl AndroidHiveHandle {
                     "total_devices": total_cnt,
                     "buckets": ov.group.buckets,
                     "magnet_uri": ov.magnet_uri,
+                    "qr_uri": ov.qr_uri,
                     "storage": ov.storage,
                     "devices": devices,
                 })
