@@ -4,6 +4,24 @@ Automated maintenance entries for `samarthmahendraneu/s3-hive`.
 
 ---
 
+## 2026-12-09 — GPUI Desktop UI Audit, Contrast Fixes, Global Transfer Dock & Zero-Warning Cleanup
+- **Branch**: `auto/2026-12-09-desktop-ui-contrast-transfer-polish`
+- **Summary**:
+  - **Toast Color Bug Fix (`crates/s3-fly-desktop/src/main.rs`)**: Fixed a GPUI channel-shift bug where 24-bit RGB constants (`LIGHT_CARD`, `SURFACE_CARD`, `APPLE_RED`) were passed into `rgba()`, causing non-error toast banners in Everyday/Standard modes to render as neon cyan (`#00ffff`) and Everyday error borders as translucent green. Replaced with type-safe `rgb(...)`/`rgba(...)` branches, status indicator dot, and hover state on Dismiss. Also fixed a hover-contrast regression on the primary `Copy Wi-Fi Link` button in `views.rs`.
+  - **WCAG AA Daylight Contrast Calibration (`crates/s3-fly-desktop/src/theme.rs`)**: Recalibrated Daylight foreground and semantic accent tokens (`LIGHT_INK_SECONDARY`, `LIGHT_INK_MUTED`, `APPLE_BLUE`, `APPLE_GREEN`, `APPLE_AMBER`, `APPLE_CYAN`) so every token achieves `>= 4.5:1` WCAG AA contrast across `LIGHT_CARD`, `LIGHT_CANVAS`, and `LIGHT_WELL`, and added unit test `theme::tests::daylight_tokens_meet_wcag_aa_contrast` to prevent regressions.
+  - **Global Live Transfer & Burst-Sync Feedback (`crates/s3-fly-desktop/src/main.rs`)**: Added `render_global_transfer_dock` so active uploads, downloads, and in-flight shard burst-syncs remain visible with live percentage and progress meter on every non-Files tab (with one-click jump back to Files), surfaced a live transfer/sync chip in the Pro status bar, and extended `burst_intensity()` so the 3D Metal Hive bees pulse during background shard replication.
+  - **Responsive Zero-Overflow Layout (`main.rs`, `views.rs`)**: Converted fixed-width Spotlight search pills (`360px`/`340px`) in both topbars to responsive `.flex_1().min_w_0().max_w(...)` with truncated placeholders and `.overflow_hidden()` chrome, added `.min_w_0()` to the 3 `flex_1()` scroll containers in `main.rs`, and added `.flex_1().min_w_0()` + `.truncate()` to both 3D Hive stage header title rows in `views.rs`.
+  - **3D Upload Prism & Zero-Warning Cleanup (`icons_3d.rs`, `views.rs`, `everyday_views.rs`, `hive_canvas.rs`, `state.rs`, `main.rs`)**: Wired `render_3d_upload_prism` into the Standard/Pro Files dropzone (with Daylight-calibrated shadow and `std::f32::consts::PI`), removed obsolete dead-code actions/helpers (`action_hot_add_host`, `action_create_group`, `action_add_group_device`, `hot_add_host`, `create_next_group`, `spawn_add_group_device`, `render_3d_layered_badge`, `render_top_aurora_wash`), and resolved all `s3-fly-desktop` clippy diagnostics (`cargo clippy --locked -p s3-fly-desktop --no-deps`: 0 errors, 0 warnings).
+- **Verification**:
+  - `cargo test --locked -p s3-fly-core -p s3-fly-storage -p s3-fly-immune -p s3-fly-cortex -p s3-fly-swarm -p s3-fly-sim -p s3-fly-server -p s3-hive`: **84 passed, 0 failed** (`core` 31, `cortex` 2, `immune` 2, `server` lib 9 + `s3_api` 11, `sim` 1, `storage` 11, `swarm` 17, `s3-hive` 0).
+  - `cargo test --locked -p s3-fly-android -p s3-fly-ios`: **2 passed, 0 failed**.
+  - `cargo check --locked -p s3-fly-desktop` & `cargo clippy --locked -p s3-fly-desktop --no-deps`: **passed (0 errors, 0 warnings)**.
+  - `cargo test --locked -p s3-fly-desktop`: **1 passed, 0 failed** (`daylight_tokens_meet_wcag_aa_contrast`).
+- **Next Priority**:
+  - Extend S3 conditional headers to `CopyObject` (`x-amz-copy-source-if-match`, `x-amz-copy-source-if-none-match`) and implement `ListMultipartUploads` (`GET /{bucket}?uploads`), or curate the `Good First Issues` section in `CONTRIBUTING.md`.
+
+---
+
 ## 2026-12-08 (Run 4) — Native iOS SwiftUI Design & Functionality Upgrade
 - **Branch**: `auto/2026-12-08-ios-10-of-10-redesign`
 - **Summary**:
