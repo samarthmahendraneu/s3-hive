@@ -837,6 +837,33 @@ mod tests {
     }
 
     #[test]
+    fn expands_tilde_paths_and_creates_unique_conflict_names() {
+        let home = std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .unwrap();
+        assert_eq!(
+            expand_user_path(PathBuf::from("~/Documents/Hive")),
+            PathBuf::from(&home).join("Documents/Hive")
+        );
+        assert_eq!(
+            expand_user_path(PathBuf::from("~")),
+            PathBuf::from(&home)
+        );
+
+        let dir = std::env::temp_dir().join(format!("s3hive-conflict-{}", Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        let orig = dir.join("notes.md");
+        let c1 = make_conflict_path(&orig, "mac-01");
+        assert_eq!(c1, dir.join("notes.sync-conflict-mac-01.md"));
+        fs::write(&c1, b"first conflict").unwrap();
+        let c2 = make_conflict_path(&orig, "mac-01");
+        assert_ne!(c1, c2);
+        assert!(c2.to_string_lossy().contains("notes.sync-conflict-mac-01-"));
+        assert!(c2.to_string_lossy().ends_with(".md"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn paused_rule_stays_paused_after_reopen_and_reenable_persists() {
         let base =
             std::env::temp_dir().join(format!("s3-fly-folder-sync-paused-{}", Uuid::new_v4()));
