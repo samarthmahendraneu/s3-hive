@@ -7,7 +7,7 @@ use gpui::{
 // Shared across Everyday, Standard, and Pro modes (macOS Sequoia / iCloud clarity)
 // =============================================================================
 
-// --- Apple HIG Daylight Palette (Everyday View Tokens) ---
+// --- Apple HIG Daylight Palette (WCAG AA >= 4.5:1 on Card/Canvas/Well) ---
 pub const LIGHT_CANVAS: u32 = 0xf5f5f7;
 pub const LIGHT_SIDEBAR: u32 = 0xfbfbfd;
 pub const LIGHT_CARD: u32 = 0xffffff;
@@ -18,22 +18,22 @@ pub const LIGHT_DROP_BD: u32 = 0xb6d8ffff;
 pub const LIGHT_RIM: u32 = 0x00000012;
 pub const LIGHT_RIM_SUBTLE: u32 = 0x0000000c;
 pub const LIGHT_INK_PRIMARY: u32 = 0x1d1d1f;
-pub const LIGHT_INK_SECONDARY: u32 = 0x6e6e73;
-pub const LIGHT_INK_MUTED: u32 = 0x86868b;
-pub const APPLE_BLUE: u32 = 0x0071e3;
-pub const APPLE_BLUE_HOVER: u32 = 0x0077ed;
-pub const APPLE_BLUE_TINT: u32 = 0x0071e318;
-pub const APPLE_GREEN: u32 = 0x248a3d;
-pub const APPLE_GREEN_DOT: u32 = 0x30b050;
+pub const LIGHT_INK_SECONDARY: u32 = 0x59595f;
+pub const LIGHT_INK_MUTED: u32 = 0x636369;
+pub const APPLE_BLUE: u32 = 0x0066d6;
+pub const APPLE_BLUE_HOVER: u32 = 0x0058bd;
+pub const APPLE_BLUE_TINT: u32 = 0x0066d618;
+pub const APPLE_GREEN: u32 = 0x1d7a34;
+pub const APPLE_GREEN_DOT: u32 = 0x28a745;
 pub const APPLE_GREEN_TINT: u32 = 0x34c7591f;
-pub const APPLE_AMBER: u32 = 0xb25000;
+pub const APPLE_AMBER: u32 = 0xa84b00;
 pub const APPLE_AMBER_DOT: u32 = 0xff9500;
 pub const APPLE_AMBER_TINT: u32 = 0xff95001f;
 pub const APPLE_RED: u32 = 0xd70015;
 pub const APPLE_RED_TINT: u32 = 0xff3b301a;
 pub const APPLE_VIOLET: u32 = 0x7d4cdb;
 pub const APPLE_VIOLET_TINT: u32 = 0xaf52de1a;
-pub const APPLE_CYAN: u32 = 0x007aff;
+pub const APPLE_CYAN: u32 = 0x0066cc;
 
 // --- Unified Apple HIG Daylight Tokens (Standard & Pro Views) ---
 pub const HIVE_STAGE_BG: u32 = 0x0b0d14;
@@ -433,5 +433,60 @@ pub fn format_last_seen_ago(ts: chrono::DateTime<chrono::Utc>) -> String {
         format!("{}h ago", secs / 3600)
     } else {
         format!("{}d ago", secs / 86_400)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn relative_luminance(rgb24: u32) -> f64 {
+        let ch = |shift: u32| -> f64 {
+            let s = ((rgb24 >> shift) & 0xff) as f64 / 255.0;
+            if s <= 0.03928 {
+                s / 12.92
+            } else {
+                ((s + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
+    }
+
+    fn contrast_ratio(a: u32, b: u32) -> f64 {
+        let la = relative_luminance(a);
+        let lb = relative_luminance(b);
+        let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn daylight_tokens_meet_wcag_aa_contrast() {
+        let surfaces = [
+            ("LIGHT_CARD", LIGHT_CARD),
+            ("LIGHT_CANVAS", LIGHT_CANVAS),
+            ("LIGHT_WELL", LIGHT_WELL),
+        ];
+        let foregrounds = [
+            ("LIGHT_INK_PRIMARY", LIGHT_INK_PRIMARY),
+            ("LIGHT_INK_SECONDARY", LIGHT_INK_SECONDARY),
+            ("LIGHT_INK_MUTED", LIGHT_INK_MUTED),
+            ("APPLE_BLUE", APPLE_BLUE),
+            ("APPLE_GREEN", APPLE_GREEN),
+            ("APPLE_AMBER", APPLE_AMBER),
+            ("APPLE_RED", APPLE_RED),
+            ("APPLE_VIOLET", APPLE_VIOLET),
+            ("APPLE_CYAN", APPLE_CYAN),
+        ];
+        for (fg_name, fg) in foregrounds {
+            for (bg_name, bg) in surfaces {
+                let ratio = contrast_ratio(fg, bg);
+                assert!(
+                    ratio >= 4.5,
+                    "{fg_name} (#{fg:06x}) on {bg_name} (#{bg:06x}) has contrast {ratio:.2}:1 (< 4.5:1 WCAG AA)"
+                );
+            }
+        }
+        assert!(contrast_ratio(INK_ON_ACCENT, APPLE_BLUE) >= 4.5);
+        assert!(contrast_ratio(INK_ON_ACCENT, APPLE_RED) >= 4.5);
     }
 }
