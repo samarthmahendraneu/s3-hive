@@ -42,7 +42,6 @@ pub struct DesktopCore {
     pub next_bucket_seq: usize,
     pub next_obj_seq: usize,
     pub next_group_seq: usize,
-    pub next_device_seq: usize,
 }
 
 impl DesktopCore {
@@ -136,32 +135,11 @@ impl DesktopCore {
             next_bucket_seq: bucket_count + 1,
             next_obj_seq: 1,
             next_group_seq: group_count + 1,
-            next_device_seq: 1,
         }
     }
 
     pub fn list_groups(&self) -> Vec<GroupOverview> {
         self.hive.list_groups()
-    }
-
-    pub fn create_next_group(&mut self) -> Result<GroupOverview, String> {
-        let names = [
-            "Family Cloud",
-            "Studio Assets",
-            "Team Vault",
-            "Travel Media",
-            "Work Archive",
-        ];
-        let idx = self.next_group_seq.saturating_sub(1);
-        let name = if idx < names.len() {
-            names[idx].to_string()
-        } else {
-            format!("Swarm Group {:02}", self.next_group_seq)
-        };
-        self.next_group_seq += 1;
-        self.hive
-            .create_group(&name, None)
-            .map_err(|e| e.to_string())
     }
 
     pub fn create_group_with_passphrase(
@@ -298,7 +276,7 @@ impl DesktopCore {
         let zones = ["az-alpha", "az-beta", "az-gamma", "az-delta", "az-epsilon"];
         let id = format!("bee-mac-m4-{:02}", self.next_host_seq);
         let zone = zones[self.next_host_seq % zones.len()];
-        let is_phone = self.next_host_seq % 3 == 0;
+        let is_phone = self.next_host_seq.is_multiple_of(3);
         let profile = if is_phone {
             DeviceProfile::preset(DeviceClass::Phone, format!("iPhone 16 Pro #{}", self.next_host_seq), 0.2)
         } else {
@@ -516,45 +494,6 @@ impl DesktopCore {
                     format!(
                         "Joined '{}' ({} pieces synced · {:.0}% seeding)",
                         ov.group.name, ov.total_pieces, ov.local_seed_percent
-                    )
-                })
-                .map_err(|e| e.to_string());
-            *transfer.write() = None;
-            let _ = tx.send(res);
-        });
-        rx
-    }
-
-    pub fn spawn_add_group_device(
-        &mut self,
-        group_id: String,
-    ) -> oneshot::Receiver<Result<String, String>> {
-        let names = ["MacBook-Air", "Studio-iMac", "Linux-NAS", "Home-Mini", "Edge-Box"];
-        let label = format!(
-            "{}-{}",
-            names[(self.next_device_seq.saturating_sub(1)) % names.len()],
-            self.next_device_seq
-        );
-        self.next_device_seq += 1;
-
-        let (tx, rx) = oneshot::channel();
-        let hive = Arc::clone(&self.hive);
-        let transfer = Arc::clone(&self.transfer);
-        self.rt.spawn(async move {
-            *transfer.write() = Some(TransferProgress {
-                title: format!("Connecting '{label}' to group swarm..."),
-                detail: "Replicating metadata torrent & rarest-first pieces onto new device...".into(),
-                fraction: 0.5,
-            });
-            let res = hive
-                .add_local_device_to_group(&group_id, &label)
-                .await
-                .map(|ov| {
-                    format!(
-                        "Device '{label}' joined '{}' ({} devices seeding {} pieces)",
-                        ov.group.name,
-                        ov.group.devices.len(),
-                        ov.total_pieces
                     )
                 })
                 .map_err(|e| e.to_string());
@@ -1043,24 +982,6 @@ impl DesktopCore {
             .map(|ov| (ov.group.name, ov.magnet_uri))
     }
 
-    pub fn hot_add_host(&mut self) -> Result<String, String> {
-        let zones = ["az-alpha", "az-beta", "az-gamma", "az-delta", "az-epsilon"];
-        let id = format!("bee-host-{:02}", self.next_host_seq);
-        let zone = zones[self.next_host_seq % zones.len()];
-        self.next_host_seq += 1;
-        self.hive
-            .add_virtual_host(&id, zone)
-            .map(|n| {
-                format!(
-                    "Added {} ({}) — {} hosts now active",
-                    n.id,
-                    n.zone,
-                    self.hive.list_nodes().len()
-                )
-            })
-            .map_err(|e| e.to_string())
-    }
-
     pub fn toggle_node_state(&self, node_id: &str, current: NodeState) -> Result<String, String> {
         if current == NodeState::Alive || current == NodeState::Suspect {
             self.hive
@@ -1078,10 +999,8 @@ impl DesktopCore {
     pub fn revive_all_offline_nodes(&self) -> Result<String, String> {
         let mut revived = 0usize;
         for n in self.hive.list_nodes() {
-            if n.state != NodeState::Alive {
-                if self.hive.revive_node(&n.id).is_ok() {
-                    revived += 1;
-                }
+            if n.state != NodeState::Alive && self.hive.revive_node(&n.id).is_ok() {
+                revived += 1;
             }
         }
         Ok(format!("Brought {revived} offline cell(s) back online"))
@@ -1209,6 +1128,7 @@ fn guess_mime(key: &str) -> &'static str {
 /// 3. OS-standard user app data path (`%LOCALAPPDATA%\S3-Hive` on Windows,
 ///    `$XDG_DATA_HOME/s3-hive` or `~/.local/share/s3-hive` on Linux,
 ///    `~/Library/Application Support/S3-Hive` on macOS `.app` bundles)
+///
 /// Persist a unique per-install node ID so two Macs joining the same Hive never collide.
 /// Preserves existing legacy IDs (`bee-queen-01`, `bee-linux-01`, `bee-windows-01`) when already on disk.
 fn load_or_create_node_id(data_dir: &Path) -> String {

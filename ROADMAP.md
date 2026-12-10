@@ -6,7 +6,7 @@ This living roadmap tracks upcoming engineering, UI/UX, packaging, and community
 - **Core & Storage Engine**: `RS(6,4)` + LRC erasure coding, BLAKE3 integrity + healing, `AES-256-GCM` + Argon2id Private Vault, Shamir `(t, n)` recovery, `redb` + HLC CRDT metadata, WORM snapshots, and FastCDC vault dedup.
 - **Swarm & Immune**: `iroh 1.6` QUIC P2P (`s3-hive/p2p/2`), LAN UDP discovery, `PeerBackend::S3Witness` (R2/B2/S3), 3-way BLAKE3 folder sync, Byzantine peer quarantine, and ransomware delete-storm shield.
 - **Surfaces**: `s3-hive` CLI, Axum S3 XML REST API + Web PWA (`/ui`), pure-Rust GPUI desktop app (`s3-fly-desktop`), Android (Kotlin/Compose), iOS (SwiftUI/XCFramework), and GitHub Pages site (`docs/`).
-- **CI & Verification**: 86 Rust unit/HTTP integration tests (`pull-request.yml`), external `aws`/`rclone`/`restic` S3 compat CI (`s3-compat.yml`), 224-node deterministic sim (`s3-fly-sim`), and 5-container Docker chaos (`scripts/docker_e2e_test.py`).
+- **CI & Verification**: 87 Rust unit/HTTP integration tests (`pull-request.yml` + desktop contrast test), external `aws`/`rclone`/`restic` S3 compat CI (`s3-compat.yml`), 224-node deterministic sim (`s3-fly-sim`), and 5-container Docker chaos (`scripts/docker_e2e_test.py`).
 
 ---
 
@@ -20,7 +20,7 @@ This living roadmap tracks upcoming engineering, UI/UX, packaging, and community
 ### 2. UI/UX Design & Visual Polish (Web PWA + GPUI Desktop + iOS + Docs Site)
 - [x] Audit and refine `crates/s3-fly-server/src/web_ui.html` for restrained real-world visual craft (Linear/Finder/Stripe architectural `8px` controls, quiet neutral drop surface, ghost hover row actions, calm 3-lane switcher, dark-mode token consistency), responsive mobile/tablet breakpoints (scrollable nav pill, iconified PWA bottom bar), `:focus-visible` keyboard focus rings, and 66 ARIA/dialog/live-region semantics.
 - [x] Upgrade native iOS SwiftUI app (`ios/S3HiveApp/`) with Apple Files-style grouped inset lists, lazy cached photo thumbnails, pinch-to-zoom image viewer, native `PDFKit` & `AVKit` media previewers, inline search & sort, interactive breadcrumbs, New Folder creation, multi-select batch delete, matched-geometry lane/mode toggles, haptics, auto-dismissing notifications, and Dynamic Type / VoiceOver polish.
-- [ ] Audit `crates/s3-fly-desktop` (`everyday_views.rs`, `views.rs`, `hive_canvas.rs`) against [docs/DESIGN_LANGUAGE.md](docs/DESIGN_LANGUAGE.md) for contrast, dead-code cleanup, and live transfer feedback.
+- [x] Audit `crates/s3-fly-desktop` (`theme.rs`, `main.rs`, `everyday_views.rs`, `views.rs`, `icons_3d.rs`, `hive_canvas.rs`, `state.rs`) against [docs/DESIGN_LANGUAGE.md](docs/DESIGN_LANGUAGE.md): fixed `rgba()` 24-bit RGB channel-shift toast color bug, calibrated Apple HIG Daylight tokens to >= 4.5:1 WCAG AA contrast (enforced by unit test), added a global non-blocking transfer & shard burst-sync dock across all tabs, hardened responsive Spotlight topbar & `min_w_0()` wrapping, wired the 3D upload vault prism, and resolved all desktop dead-code & clippy warnings (0 errors, 0 warnings).
 - [x] Sync `docs/index.html` GitHub Pages landing page release badge (`v0.1.2`) and crate count (`11` pure-Rust crates) with the latest release.
 
 ### 3. S3 Compatibility & Storage Hardening

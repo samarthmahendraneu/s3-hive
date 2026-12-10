@@ -48,7 +48,7 @@ impl S3FlyDesktopApp {
             .bg(rgb(if focused { LIGHT_CARD } else { LIGHT_WELL }))
             .border_1()
             .border_color(if focused {
-                rgb(APPLE_BLUE).into()
+                rgb(APPLE_BLUE)
             } else {
                 rgba(LIGHT_RIM_SUBTLE)
             })
@@ -1099,7 +1099,7 @@ impl S3FlyDesktopApp {
                             .py(px(5.0))
                             .rounded_full()
                             .bg(if is_pending_del {
-                                rgb(APPLE_RED).into()
+                                rgb(APPLE_RED)
                             } else {
                                 rgba(APPLE_RED_TINT)
                             })
@@ -3141,12 +3141,12 @@ impl S3FlyDesktopApp {
                     .bg(if active {
                         rgba(APPLE_BLUE_TINT)
                     } else {
-                        rgb(LIGHT_SIDEBAR).into()
+                        rgb(LIGHT_SIDEBAR)
                     })
                     .hover(|s| s.bg(rgb(LIGHT_HOVER)))
                     .border_1()
                     .border_color(if active {
-                        rgb(APPLE_BLUE).into()
+                        rgb(APPLE_BLUE)
                     } else {
                         rgba(LIGHT_RIM_SUBTLE)
                     })
