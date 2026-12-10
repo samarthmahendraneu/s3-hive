@@ -1,6 +1,5 @@
-use crate::theme::*;
 use gpui::{canvas, point, prelude::*, px, rgba, IntoElement, PathBuilder, Pixels, Point, Window};
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 
 /// JetBrains Toolbox–inspired **3D Isometric Shaded Cube Brand Mark** rendered on Apple Metal.
 /// Features 3 shaded 3D faces (luminous golden top, warm magenta-orange left, deep obsidian right)
@@ -53,21 +52,6 @@ pub fn render_3d_hive_cube(t: f32) -> impl IntoElement {
     .flex_shrink_0()
 }
 
-/// Clean Apple-style rounded squircle icon tile unified across Everyday, Standard & Pro.
-pub fn render_3d_layered_badge(label: &'static str, _back_rgb: u32, _mid_rgb: u32) -> impl IntoElement {
-    let (bg_rgba, ink_rgb) = match label {
-        "DIR" => (APPLE_BLUE_TINT, APPLE_BLUE),
-        "GRP" => (APPLE_AMBER_TINT, APPLE_AMBER),
-        "IMG" => (APPLE_VIOLET_TINT, APPLE_VIOLET),
-        "VID" | "PDF" => (APPLE_RED_TINT, APPLE_RED),
-        "AUD" | "ARC" => (APPLE_AMBER_TINT, APPLE_AMBER),
-        "TXT" => (APPLE_GREEN_TINT, APPLE_GREEN),
-        "DAT" => (APPLE_BLUE_TINT, APPLE_BLUE),
-        _ => (0x0000000c, LIGHT_INK_SECONDARY),
-    };
-    light_icon_tile(label, bg_rgba, ink_rgb)
-}
-
 /// MongoDB Compass × Apple Arcade–inspired **3D Floating Isometric Vault Prism Sculpture**
 /// hovering gently over a soft ground shadow with 2 tiny golden orbital bees — used inside the
 /// File Upload Dropzone and empty states.
@@ -77,16 +61,16 @@ pub fn render_3d_upload_prism(t: f32) -> impl IntoElement {
         move |bounds, _, window, _| {
             let cx = f32::from(bounds.origin.x) + f32::from(bounds.size.width) * 0.5;
             let cy = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
-            let hover = (t * 2.4).sin() * 3.2;
+            let hover = (t * 2.4).sin() * 2.6;
 
-            // Soft ground shadow oval underneath the hovering 3D vault
+            // Soft Daylight ground shadow oval underneath the hovering 3D vault
             let shadow_scale = 1.0 - hover * 0.03;
-            paint_oval(window, cx, cy + 20.0, 22.0 * shadow_scale, 7.0 * shadow_scale, 0x00000055);
-            paint_oval(window, cx, cy + 19.0, 26.0 * shadow_scale, 8.5 * shadow_scale, 0xfbbf2418);
+            paint_oval(window, cx, cy + 19.0, 21.0 * shadow_scale, 6.5 * shadow_scale, 0x0000001e);
+            paint_oval(window, cx, cy + 18.0, 25.0 * shadow_scale, 8.0 * shadow_scale, 0x0066d616);
 
             // 3D Isometric Vault Cube hovering at (cx, cy - 3 + hover)
             let vy = cy - 3.0 + hover;
-            let r = 18.0;
+            let r = 17.0;
             let dx = r * 0.866;
             let dy = r * 0.48;
 
@@ -99,25 +83,23 @@ pub fn render_3d_upload_prism(t: f32) -> impl IntoElement {
             let mid = point(px(cx), px(vy));
 
             // Glowing top cap + lit left + deep right
-            paint_poly(window, &[top, tr, mid, tl], 0x6366f1ee);
-            paint_poly(window, &[tl, mid, bot, bl], 0x3b82f6dd);
-            paint_poly(window, &[mid, tr, br, bot], 0x1e1b4bff);
+            paint_poly(window, &[top, tr, mid, tl], 0x5b7cfaee);
+            paint_poly(window, &[tl, mid, bot, bl], 0x0066d6dd);
+            paint_poly(window, &[mid, tr, br, bot], 0x1e2544ff);
 
             // Inner glowing honey core diamond on top face
-            let inner_r = 9.0;
+            let inner_r = 8.5;
             let idx = inner_r * 0.866;
-            let idy = inner_r * 0.48;
             paint_poly(
                 window,
                 &[
-                    point(px(cx), px(vy - r + 4.5)),
+                    point(px(cx), px(vy - r + 4.2)),
                     point(px(cx + idx), px(vy - dy + 0.5)),
-                    point(px(cx), px(vy - 3.5)),
+                    point(px(cx), px(vy - 3.2)),
                     point(px(cx - idx), px(vy - dy + 0.5)),
                 ],
-                0xfbbf24ee,
+                0xf5b841f0,
             );
-            let _ = idy;
 
             // Crisp specular edges
             let mut edges = PathBuilder::stroke(px(1.2));
@@ -134,59 +116,22 @@ pub fn render_3d_upload_prism(t: f32) -> impl IntoElement {
             edges.move_to(mid);
             edges.line_to(bot);
             if let Ok(path) = edges.build() {
-                window.paint_path(path, rgba(0xffffff55));
+                window.paint_path(path, rgba(0xffffff66));
             }
 
             // 2 tiny golden orbital spark bees circling the 3D upload prism
             for i in 0..2 {
-                let a = t * 2.1 + i as f32 * 3.14159;
-                let ox = cx + a.cos() * 27.0;
-                let oy = vy + a.sin() * 11.0;
-                paint_disc(window, ox, oy, 4.6, 0xfbbf2430);
-                paint_disc(window, ox, oy, 2.3, 0xfde047ff);
+                let a = t * 2.1 + i as f32 * PI;
+                let ox = cx + a.cos() * 25.0;
+                let oy = vy + a.sin() * 10.0;
+                paint_disc(window, ox, oy, 4.4, 0xf5b84138);
+                paint_disc(window, ox, oy, 2.2, 0xf59e0bff);
             }
         },
     )
-    .w(px(64.0))
-    .h(px(58.0))
+    .w(px(60.0))
+    .h(px(54.0))
     .flex_shrink_0()
-}
-
-#[allow(dead_code)]
-pub fn render_top_aurora_wash(t: f32) -> impl IntoElement {
-    canvas(
-        |bounds, _, _| bounds,
-        move |bounds, _, window, _| {
-            let x0 = f32::from(bounds.origin.x);
-            let y0 = f32::from(bounds.origin.y);
-            let w = f32::from(bounds.size.width);
-            let h = f32::from(bounds.size.height);
-            let drift = (t * 0.35).sin() * 22.0;
-
-            // Whisper-quiet ambient topbar wash (calm, professional, high-contrast)
-            paint_soft_bloom(window, x0 + w * 0.22 + drift, y0 + h * 0.08, w * 0.42, h * 1.45, 0x5b7cfa, 14);
-            paint_soft_bloom(window, x0 + w * 0.78 - drift * 0.4, y0 + h * 0.12, w * 0.36, h * 1.35, 0xf2b84b, 10);
-        },
-    )
-    .size_full()
-}
-
-fn paint_soft_bloom(
-    window: &mut Window,
-    cx: f32,
-    cy: f32,
-    rx: f32,
-    ry: f32,
-    color_rgb: u32,
-    total_alpha: u32,
-) {
-    let layers = 5u32;
-    let step_alpha = (total_alpha / layers).max(2).min(255);
-    for i in 0..layers {
-        let scale = 1.0 - (i as f32) * 0.16;
-        let rgba_u32 = (color_rgb << 8) | step_alpha;
-        paint_oval(window, cx, cy, rx * scale, ry * scale, rgba_u32);
-    }
 }
 
 fn paint_poly(window: &mut Window, pts: &[Point<Pixels>], color_rgba: u32) {

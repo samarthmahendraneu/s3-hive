@@ -1,4 +1,5 @@
 use crate::hive_canvas::render_hive_canvas;
+use crate::icons_3d::render_3d_upload_prism;
 use crate::theme::*;
 use crate::{ActiveInput, GroupFormMode, NavTab, S3FlyDesktopApp, UserMode};
 use gpui::{
@@ -72,7 +73,7 @@ impl S3FlyDesktopApp {
             .bg(rgb(SURFACE_WELL))
             .border_1()
             .border_color(if focused {
-                rgb(ACCENT_BLUE).into()
+                rgb(ACCENT_BLUE)
             } else {
                 rgba(RIM_MEDIUM)
             })
@@ -785,7 +786,7 @@ impl S3FlyDesktopApp {
                         .gap_4()
                         .flex_1()
                         .min_w_0()
-                        .child(light_icon_tile("UP", APPLE_BLUE_TINT, APPLE_BLUE))
+                        .child(render_3d_upload_prism(self.anim_time()))
                         .child(
                             div()
                                 .flex()
@@ -994,6 +995,7 @@ impl S3FlyDesktopApp {
                         .child("Copy Hive Invite"),
                 );
             }
+            let has_hive_invite = link.hive_invite_uri.is_some();
             btns = btns
                 .child(
                     div()
@@ -1002,15 +1004,21 @@ impl S3FlyDesktopApp {
                         .px_3()
                         .py(px(5.0))
                         .rounded_full()
-                        .bg(if link.hive_invite_uri.is_some() {
+                        .bg(if has_hive_invite {
                             rgba(GLASS_BTN_BG)
                         } else {
-                            rgb(ACCENT_BLUE).into()
+                            rgb(ACCENT_BLUE)
                         })
-                        .hover(|s| s.bg(rgba(GLASS_BTN_HOVER)))
+                        .hover(move |s| {
+                            if has_hive_invite {
+                                s.bg(rgba(GLASS_BTN_HOVER))
+                            } else {
+                                s.bg(rgb(ACCENT_BLUE_HOVER))
+                            }
+                        })
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(rgb(if link.hive_invite_uri.is_some() {
+                        .text_color(rgb(if has_hive_invite {
                             INK_PRIMARY
                         } else {
                             INK_ON_ACCENT
@@ -1915,6 +1923,8 @@ impl S3FlyDesktopApp {
                                 .flex_row()
                                 .items_center()
                                 .gap_2()
+                                .flex_1()
+                                .min_w_0()
                                 .child(
                                     div()
                                         .w(px(8.0))
@@ -1925,10 +1935,11 @@ impl S3FlyDesktopApp {
                                 )
                                 .child(
                                     div()
+                                        .min_w_0()
+                                        .truncate()
                                         .text_xs()
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(rgb(INK_PRIMARY))
-                                        .whitespace_nowrap()
                                         .child(compact_hive_title),
                                 )
                                 .child(
@@ -1936,6 +1947,7 @@ impl S3FlyDesktopApp {
                                         .text_xs()
                                         .text_color(rgb(INK_MUTED))
                                         .whitespace_nowrap()
+                                        .flex_shrink_0()
                                         .child(format!(
                                             "{}/{} 3D cells active",
                                             compact_alive, compact_total
@@ -3389,6 +3401,8 @@ impl S3FlyDesktopApp {
                                 .flex_row()
                                 .items_center()
                                 .gap_2()
+                                .flex_1()
+                                .min_w_0()
                                 .child(
                                     div()
                                         .w(px(8.0))
@@ -3399,10 +3413,11 @@ impl S3FlyDesktopApp {
                                 )
                                 .child(
                                     div()
+                                        .min_w_0()
+                                        .truncate()
                                         .text_sm()
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(rgb(INK_PRIMARY))
-                                        .whitespace_nowrap()
                                         .child(stage_title),
                                 )
                                 .child(soft_chip(
@@ -3566,7 +3581,7 @@ impl S3FlyDesktopApp {
                                     .bg(if self.show_sim_controls {
                                         rgba(TINT_BLUE_BG)
                                     } else {
-                                        rgb(SURFACE_WELL).into()
+                                        rgb(SURFACE_WELL)
                                     })
                                     .hover(|s| s.bg(rgb(SURFACE_ELEVATED)))
                                     .text_xs()
