@@ -151,6 +151,11 @@ pub struct S3FlyDesktopApp {
     pub search_results: SearchResponse,
     pub search_selected_index: usize,
     pub search_scroll_handle: ScrollHandle,
+    /// Flat index the scroll container was last scrolled to for keyboard
+    /// navigation, so render only calls `scroll_to_item` when the selection
+    /// actually changes instead of on every frame (which would fight
+    /// mouse-wheel scrolling of the results list).
+    pub search_scrolled_for: std::cell::Cell<Option<usize>>,
     pub active_input: ActiveInput,
     pub input_folder: String,
     pub input_space: String,
@@ -246,6 +251,7 @@ impl S3FlyDesktopApp {
             search_results,
             search_selected_index: 0,
             search_scroll_handle: ScrollHandle::new(),
+            search_scrolled_for: std::cell::Cell::new(None),
             active_input: ActiveInput::None,
             input_folder: String::new(),
             input_space: String::new(),
@@ -675,7 +681,9 @@ impl S3FlyDesktopApp {
             }
             SearchRow::Folder(folder) => {
                 self.action_close_search(cx);
-                self.active_scope = StorageVisibility::Common;
+                // Match the file-row behaviour: open in the hit's own scope
+                // (its visibility is the objects' storage_scope), not always Common.
+                self.active_scope = folder.visibility;
                 self.action_select_bucket(&folder.bucket, &folder.prefix, cx);
             }
             SearchRow::Bucket(bucket) => {
@@ -697,6 +705,7 @@ impl S3FlyDesktopApp {
         let viewer = self.current_viewer();
         self.search_results = self.core.search_all_for_viewer(&self.search_query, &viewer);
         self.search_selected_index = 0;
+        self.search_scrolled_for.set(None);
         self.focus_input(ActiveInput::Search, window, cx);
     }
 
@@ -3822,6 +3831,14 @@ impl S3FlyDesktopApp {
         let mut flat_index = 0usize;
         let mut child_index = 0usize;
 
+        // Only scroll when the keyboard selection changed since the last
+        // render; re-rendering (e.g. the cursor blink) must not snap the
+        // list back after the user scrolls it with the mouse.
+        let should_scroll = self.search_scrolled_for.get() != Some(self.search_selected_index);
+        if should_scroll {
+            self.search_scrolled_for.set(Some(self.search_selected_index));
+        }
+
         let sr = &self.search_results;
         let ev = self.is_everyday();
         let visible_files: Vec<_> = sr
@@ -3852,7 +3869,7 @@ impl S3FlyDesktopApp {
                 let key = f.key.clone();
                 let f_scope = f.storage_scope;
                 let is_selected = flat_index == self.search_selected_index;
-                if is_selected {
+                if is_selected && should_scroll {
                     self.search_scroll_handle.scroll_to_item(child_index);
                 }
                 let (v_lbl, v_bg, v_bd, v_ink) = match f.storage_scope {
@@ -3970,8 +3987,9 @@ impl S3FlyDesktopApp {
             for (idx, d) in sr.folders.iter().take(6).enumerate() {
                 let b = d.bucket.clone();
                 let p = d.prefix.clone();
+                let fvis = d.visibility;
                 let is_selected = flat_index == self.search_selected_index;
-                if is_selected {
+                if is_selected && should_scroll {
                     self.search_scroll_handle.scroll_to_item(child_index);
                 }
                 results = results.child(
@@ -3991,7 +4009,7 @@ impl S3FlyDesktopApp {
                         .gap_3()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.action_close_search(cx);
-                            this.active_scope = StorageVisibility::Common;
+                            this.active_scope = fvis;
                             this.action_select_bucket(&b, &p, cx);
                         }))
                         .child(
@@ -4041,7 +4059,7 @@ impl S3FlyDesktopApp {
             for (idx, b) in sr.buckets.iter().enumerate() {
                 let bname = b.name.clone();
                 let is_selected = flat_index == self.search_selected_index;
-                if is_selected {
+                if is_selected && should_scroll {
                     self.search_scroll_handle.scroll_to_item(child_index);
                 }
                 results = results.child(
@@ -4100,7 +4118,7 @@ impl S3FlyDesktopApp {
             for (idx, g) in sr.groups.iter().enumerate() {
                 let gid_hit = g.id.clone();
                 let is_selected = flat_index == self.search_selected_index;
-                if is_selected {
+                if is_selected && should_scroll {
                     self.search_scroll_handle.scroll_to_item(child_index);
                 }
                 results = results.child(
