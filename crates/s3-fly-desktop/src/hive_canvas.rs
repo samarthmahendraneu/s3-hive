@@ -846,7 +846,7 @@ fn paint_soft_bloom(
     total_alpha: u32,
 ) {
     let layers = 5u32;
-    let step_alpha = (total_alpha / layers).max(2).min(255);
+    let step_alpha = (total_alpha / layers).clamp(2, 255);
     for i in 0..layers {
         let scale = 1.0 - (i as f32) * 0.16;
         let rgba_u32 = (color_rgb << 8) | step_alpha;
