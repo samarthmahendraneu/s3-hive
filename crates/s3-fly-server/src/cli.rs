@@ -127,6 +127,13 @@ fn env_str(key: &str) -> Option<String> {
 ///
 /// Handles Windows drive-letter prefixes (`C:\...` or `C:/...`) so the drive
 /// letter stays with the local path instead of being split off as a bucket.
+/// Extended-length/device prefixes (`\\?\C:\...`, `\\.\C:\...`, and the
+/// forward-slash forms) carry a drive colon of their own and are split off
+/// the same way; plain UNC paths contain no colon before the bucket
+/// separator, so they need no special handling. Drive-relative paths
+/// (`C:folder`) are intentionally unsupported: without a separator after
+/// the colon there is no way to tell the drive colon from the bucket
+/// separator in this format — use the `C:\` or `C:/` form.
 /// Returns `None` when no bucket field is present, or the path/bucket
 /// field is empty (a typo must not silently slugify to a default bucket).
 fn parse_sync_folder_spec(
@@ -134,6 +141,12 @@ fn parse_sync_folder_spec(
 ) -> Option<(PathBuf, String, StorageVisibility, String)> {
     let spec = spec.trim();
     let (drive_prefix, rest) = match spec.as_bytes() {
+        // `\\?\C:\...`, `\\.\C:\...`, `//?/C:/...`, `//./C:/...`
+        [b'\\' | b'/', b'\\' | b'/', b'?' | b'.', b'\\' | b'/', drive, b':', sep, ..]
+            if drive.is_ascii_alphabetic() && (*sep == b'\\' || *sep == b'/') =>
+        {
+            (&spec[..6], &spec[6..])
+        }
         [drive, b':', sep, ..]
             if drive.is_ascii_alphabetic() && (*sep == b'\\' || *sep == b'/') =>
         {
@@ -485,6 +498,41 @@ mod tests {
         assert_eq!(bucket, "demo-bucket");
         assert_eq!(scope, StorageVisibility::PrivateVault);
         assert_eq!(prefix, "docs/incoming");
+    }
+
+    #[test]
+    fn sync_folder_parser_preserves_extended_length_and_unc_prefixes() {
+        let (path, bucket, _, _) =
+            parse_sync_folder_spec(r"\\?\C:\HiveDemo:demo-bucket:common").unwrap();
+        assert_eq!(path, PathBuf::from(r"\\?\C:\HiveDemo"));
+        assert_eq!(bucket, "demo-bucket");
+
+        let (path, bucket, _, _) =
+            parse_sync_folder_spec(r"\\.\C:\HiveDemo:demo-bucket").unwrap();
+        assert_eq!(path, PathBuf::from(r"\\.\C:\HiveDemo"));
+        assert_eq!(bucket, "demo-bucket");
+
+        let (path, bucket, _, _) =
+            parse_sync_folder_spec("//?/C:/HiveDemo:demo-bucket").unwrap();
+        assert_eq!(path, PathBuf::from("//?/C:/HiveDemo"));
+        assert_eq!(bucket, "demo-bucket");
+
+        // Plain and extended UNC paths have no colon before the bucket
+        // separator, so the plain split already keeps them whole.
+        let (path, bucket, _, _) =
+            parse_sync_folder_spec(r"\\server\share\HiveDemo:demo-bucket").unwrap();
+        assert_eq!(path, PathBuf::from(r"\\server\share\HiveDemo"));
+        assert_eq!(bucket, "demo-bucket");
+
+        let (path, bucket, _, _) =
+            parse_sync_folder_spec(r"\\?\UNC\server\share\HiveDemo:demo-bucket").unwrap();
+        assert_eq!(path, PathBuf::from(r"\\?\UNC\server\share\HiveDemo"));
+        assert_eq!(bucket, "demo-bucket");
+
+        // Lowercase drive letters are preserved as written.
+        let (path, bucket, _, _) = parse_sync_folder_spec(r"c:\HiveDemo:demo-bucket").unwrap();
+        assert_eq!(path, PathBuf::from(r"c:\HiveDemo"));
+        assert_eq!(bucket, "demo-bucket");
     }
 
     #[test]
