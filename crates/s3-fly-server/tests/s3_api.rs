@@ -249,6 +249,56 @@ async fn full_s3_api_multipart_presign_and_chaos_healing_over_http() {
 }
 
 #[tokio::test]
+async fn put_object_with_aws_chunked_streaming_body_stores_decoded_bytes() {
+    let (base, dir) = spawn_test_server(9, "bee-aws-chunked-01").await;
+    let client = Client::new();
+
+    let put_bucket = client
+        .put(format!("{base}/aws-chunked-bucket"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put_bucket.status(), 200);
+
+    // AWS streaming SigV4 framing: HTTP body carries
+    // `<hex size>;chunk-signature=...` chunk headers (as sent by
+    // Restic/minio-go); the stored object must be the decoded payload.
+    let payload: &[u8] = b"Hello aws-chunked world!";
+    let mut framed = Vec::new();
+    for chunk in [&payload[..6], &payload[6..]] {
+        framed.extend_from_slice(format!("{:x};chunk-signature=00\r\n", chunk.len()).as_bytes());
+        framed.extend_from_slice(chunk);
+        framed.extend_from_slice(b"\r\n");
+    }
+    framed.extend_from_slice(b"0;chunk-signature=00\r\n\r\n");
+
+    let put = client
+        .put(format!("{base}/aws-chunked-bucket/hello.txt"))
+        .header("content-encoding", "aws-chunked")
+        .header("x-amz-content-sha256", "STREAMING-AWS4-HMAC-SHA256-PAYLOAD")
+        .header("x-amz-decoded-content-length", payload.len().to_string())
+        .body(framed)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put.status(), 200);
+
+    let get = client
+        .get(format!("{base}/aws-chunked-bucket/hello.txt"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(get.status(), 200);
+    assert_eq!(
+        get.headers().get("content-length").unwrap(),
+        payload.len().to_string().as_str()
+    );
+    assert_eq!(get.bytes().await.unwrap().as_ref(), payload);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn bittorrent_style_group_magnet_join_metadata_torrent_and_cross_device_sync() {
     // Device A (MacBook) creates a private group and uploads an encrypted RS(6,4) file
     let (dev_a, dir_a) = spawn_test_server(9, "device-macbook-a").await;
