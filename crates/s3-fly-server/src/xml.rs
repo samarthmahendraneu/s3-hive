@@ -1,4 +1,7 @@
-use s3_fly_core::{BucketConfig, CorsRule, LifecycleRule, MultipartUpload, ObjectMetadata, VersioningState};
+use s3_fly_core::{
+    BucketConfig, CorsRule, LifecycleRule, MultipartPart, MultipartUpload, ObjectMetadata,
+    VersioningState,
+};
 use s3_fly_storage::ListObjectsResult;
 use std::collections::BTreeMap;
 
@@ -324,13 +327,28 @@ pub fn complete_multipart_xml(meta: &ObjectMetadata, location: &str) -> String {
     )
 }
 
-pub fn list_multipart_uploads_xml(bucket: &str, uploads: &[MultipartUpload]) -> String {
+pub struct ListMultipartUploadsPage<'a> {
+    pub bucket: &'a str,
+    pub prefix: &'a str,
+    pub delimiter: Option<&'a str>,
+    pub key_marker: Option<&'a str>,
+    pub upload_id_marker: Option<&'a str>,
+    pub next_key_marker: Option<String>,
+    pub next_upload_id_marker: Option<String>,
+    pub max_uploads: usize,
+    pub is_truncated: bool,
+    pub uploads: Vec<MultipartUpload>,
+    pub common_prefixes: Vec<String>,
+}
+
+pub fn list_multipart_uploads_page_xml(page: &ListMultipartUploadsPage<'_>) -> String {
     let mut items = String::new();
-    for u in uploads {
+    for u in &page.uploads {
         items.push_str(&format!(
             r#"  <Upload>
     <Key>{}</Key>
     <UploadId>{}</UploadId>
+    <StorageClass>STANDARD</StorageClass>
     <Initiated>{}</Initiated>
   </Upload>
 "#,
@@ -339,15 +357,72 @@ pub fn list_multipart_uploads_xml(bucket: &str, uploads: &[MultipartUpload]) -> 
             u.initiated_at.format("%Y-%m-%dT%H:%M:%S%.3fZ")
         ));
     }
+    let mut prefixes = String::new();
+    for cp in &page.common_prefixes {
+        prefixes.push_str(&format!(
+            "  <CommonPrefixes><Prefix>{}</Prefix></CommonPrefixes>\n",
+            xml_escape(cp)
+        ));
+    }
+    let delimiter = page
+        .delimiter
+        .map(|d| format!("  <Delimiter>{}</Delimiter>\n", xml_escape(d)))
+        .unwrap_or_default();
+    let next_key_marker = page
+        .next_key_marker
+        .as_deref()
+        .map(|k| format!("  <NextKeyMarker>{}</NextKeyMarker>\n", xml_escape(k)))
+        .unwrap_or_default();
+    let next_upload_id_marker = page
+        .next_upload_id_marker
+        .as_deref()
+        .map(|u| {
+            format!(
+                "  <NextUploadIdMarker>{}</NextUploadIdMarker>\n",
+                xml_escape(u)
+            )
+        })
+        .unwrap_or_default();
+
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <ListMultipartUploadsResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
   <Bucket>{}</Bucket>
-  <IsTruncated>false</IsTruncated>
-{}</ListMultipartUploadsResult>"#,
-        xml_escape(bucket),
-        items
+  <KeyMarker>{}</KeyMarker>
+  <UploadIdMarker>{}</UploadIdMarker>
+{}{}{}  <Prefix>{}</Prefix>
+  <MaxUploads>{}</MaxUploads>
+  <IsTruncated>{}</IsTruncated>
+{}{}</ListMultipartUploadsResult>"#,
+        xml_escape(page.bucket),
+        xml_escape(page.key_marker.unwrap_or("")),
+        xml_escape(page.upload_id_marker.unwrap_or("")),
+        next_key_marker,
+        next_upload_id_marker,
+        delimiter,
+        xml_escape(page.prefix),
+        page.max_uploads,
+        page.is_truncated,
+        items,
+        prefixes
     )
+}
+
+pub fn list_multipart_uploads_xml(bucket: &str, uploads: &[MultipartUpload]) -> String {
+    let page = ListMultipartUploadsPage {
+        bucket,
+        prefix: "",
+        delimiter: None,
+        key_marker: None,
+        upload_id_marker: None,
+        next_key_marker: None,
+        next_upload_id_marker: None,
+        max_uploads: 1000,
+        is_truncated: false,
+        uploads: uploads.to_vec(),
+        common_prefixes: Vec::new(),
+    };
+    list_multipart_uploads_page_xml(&page)
 }
 
 pub fn list_parts_xml(upload: &MultipartUpload) -> String {
@@ -391,6 +466,18 @@ pub fn copy_object_xml(meta: &ObjectMetadata) -> String {
 </CopyObjectResult>"#,
         meta.created_at.format("%Y-%m-%dT%H:%M:%S%.3fZ"),
         xml_escape(&meta.etag)
+    )
+}
+
+pub fn copy_part_result_xml(part: &MultipartPart) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<CopyPartResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">
+  <LastModified>{}</LastModified>
+  <ETag>&quot;{}&quot;</ETag>
+</CopyPartResult>"#,
+        part.uploaded_at.format("%Y-%m-%dT%H:%M:%S%.3fZ"),
+        xml_escape(&part.etag)
     )
 }
 
@@ -518,5 +605,55 @@ mod tests {
             "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>\"aaa\"</ETag></Part></CompleteMultipartUpload>",
         );
         assert_eq!(parts, vec![(1, "aaa".to_string())]);
+    }
+
+    #[test]
+    fn list_multipart_uploads_page_and_copy_part_xml_render_s3_schema() {
+        let now = chrono::Utc::now();
+        let upload = MultipartUpload {
+            upload_id: "up-1".into(),
+            bucket: "media".into(),
+            key: "clips/intro.mp4".into(),
+            content_type: "video/mp4".into(),
+            user_metadata: BTreeMap::new(),
+            parts: BTreeMap::new(),
+            initiated_at: now,
+        };
+        let page = ListMultipartUploadsPage {
+            bucket: "media",
+            prefix: "clips/",
+            delimiter: Some("/"),
+            key_marker: Some("clips/a.mp4"),
+            upload_id_marker: Some("up-0"),
+            next_key_marker: Some("clips/intro.mp4".into()),
+            next_upload_id_marker: Some("up-1".into()),
+            max_uploads: 1,
+            is_truncated: true,
+            uploads: vec![upload],
+            common_prefixes: vec!["clips/sub/".into()],
+        };
+        let xml = list_multipart_uploads_page_xml(&page);
+        assert!(xml.contains("<Bucket>media</Bucket>"));
+        assert!(xml.contains("<KeyMarker>clips/a.mp4</KeyMarker>"));
+        assert!(xml.contains("<UploadIdMarker>up-0</UploadIdMarker>"));
+        assert!(xml.contains("<NextKeyMarker>clips/intro.mp4</NextKeyMarker>"));
+        assert!(xml.contains("<NextUploadIdMarker>up-1</NextUploadIdMarker>"));
+        assert!(xml.contains("<Delimiter>/</Delimiter>"));
+        assert!(xml.contains("<Prefix>clips/</Prefix>"));
+        assert!(xml.contains("<MaxUploads>1</MaxUploads>"));
+        assert!(xml.contains("<IsTruncated>true</IsTruncated>"));
+        assert!(xml.contains("<StorageClass>STANDARD</StorageClass>"));
+        assert!(xml.contains("<CommonPrefixes><Prefix>clips/sub/</Prefix></CommonPrefixes>"));
+
+        let part = MultipartPart {
+            part_number: 1,
+            etag: "deadbeef".into(),
+            size: 1024,
+            blake3_hash: "00".repeat(32),
+            uploaded_at: now,
+        };
+        let cp_xml = copy_part_result_xml(&part);
+        assert!(cp_xml.contains("<CopyPartResult"));
+        assert!(cp_xml.contains("<ETag>&quot;deadbeef&quot;</ETag>"));
     }
 }

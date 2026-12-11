@@ -647,8 +647,44 @@ async fn s3_bucket_dispatch(
     }
 
     if query.contains_key("uploads") && method == Method::GET {
+        let prefix = query.get("prefix").map(String::as_str).unwrap_or("");
+        let delimiter = query
+            .get("delimiter")
+            .map(String::as_str)
+            .filter(|s| !s.is_empty());
+        let key_marker = query
+            .get("key-marker")
+            .map(String::as_str)
+            .filter(|s| !s.is_empty());
+        let upload_id_marker = query
+            .get("upload-id-marker")
+            .map(String::as_str)
+            .filter(|s| !s.is_empty());
+        let max_uploads = match query.get("max-uploads") {
+            Some(raw) => match raw.trim().parse::<usize>() {
+                Ok(n) => n.min(1000),
+                Err(_) => {
+                    return s3_err_response(
+                        S3FlyError::InvalidArgument(format!("invalid max-uploads '{raw}'")),
+                        &resource,
+                    );
+                }
+            },
+            None => 1000,
+        };
         return match state.hive.list_multipart_uploads(&bucket) {
-            Ok(uploads) => xml_ok(xml::list_multipart_uploads_xml(&bucket, &uploads)),
+            Ok(uploads) => {
+                let page = paginate_multipart_uploads(
+                    &bucket,
+                    uploads,
+                    prefix,
+                    delimiter,
+                    key_marker,
+                    upload_id_marker,
+                    max_uploads,
+                );
+                xml_ok(xml::list_multipart_uploads_page_xml(&page))
+            }
             Err(e) => s3_err_response(e, &resource),
         };
     }
@@ -776,14 +812,114 @@ async fn s3_object_dispatch(
 
     // Multipart operations keyed by ?uploadId=...
     if let Some(upload_id) = query.get("uploadId") {
+        let existing_upload = match state.hive.get_multipart_upload(upload_id) {
+            Ok(up) if up.bucket == bucket && up.key == key => up,
+            Ok(_) => {
+                return s3_err_response(S3FlyError::NoSuchUpload(upload_id.clone()), &resource);
+            }
+            Err(e) => return s3_err_response(e, &resource),
+        };
         return match method {
             Method::PUT => {
-                let Some(part_num) = query.get("partNumber").and_then(|p| p.parse::<u32>().ok()) else {
+                let Some(part_num) = query.get("partNumber").and_then(|p| p.parse::<u32>().ok())
+                else {
                     return s3_err_response(
                         S3FlyError::InvalidPart("missing partNumber".into()),
                         &resource,
                     );
                 };
+                // UploadPartCopy when x-amz-copy-source is present
+                if let Some(copy_src) = headers
+                    .get("x-amz-copy-source")
+                    .and_then(|v| v.to_str().ok())
+                {
+                    let (src_bucket, src_key, src_version_id) = match parse_copy_source(copy_src) {
+                        Ok(parsed) => parsed,
+                        Err(e) => return s3_err_response(e, &resource),
+                    };
+                    let viewer = match resolve_s3_viewer(&state, &headers, &query) {
+                        Ok(v) => v,
+                        Err(resp) => return resp,
+                    };
+                    let src_meta = match state.hive.head_object(
+                        &src_bucket,
+                        &src_key,
+                        src_version_id.as_deref(),
+                    ) {
+                        Ok(m) => m,
+                        Err(e) => return s3_err_response(e, &resource),
+                    };
+                    if !viewer.can_view_object(&src_meta) {
+                        return s3_err_response(
+                            S3FlyError::AccessDenied("access denied for current viewer".into()),
+                            &resource,
+                        );
+                    }
+                    if let Some(cond_resp) =
+                        evaluate_copy_source_preconditions(&headers, &src_meta, &resource)
+                    {
+                        return cond_resp;
+                    }
+                    let part_bytes = if let Some(range_hdr) = headers
+                        .get("x-amz-copy-source-range")
+                        .and_then(|v| v.to_str().ok())
+                    {
+                        let (start, end) = match parse_copy_source_range(range_hdr, src_meta.size) {
+                            Ok(r) => r,
+                            Err(S3FlyError::InvalidRange(msg)) => {
+                                return invalid_range_response(
+                                    S3FlyError::InvalidRange(msg),
+                                    src_meta.size,
+                                    &resource,
+                                );
+                            }
+                            Err(e) => return s3_err_response(e, &resource),
+                        };
+                        match state
+                            .hive
+                            .get_object_range_for_viewer(
+                                &src_bucket,
+                                &src_key,
+                                src_version_id.as_deref(),
+                                start,
+                                end,
+                                &viewer,
+                            )
+                            .await
+                        {
+                            Ok((_, slice, _)) => slice,
+                            Err(e) => return s3_err_response(e, &resource),
+                        }
+                    } else {
+                        match state
+                            .hive
+                            .get_object_for_viewer(
+                                &src_bucket,
+                                &src_key,
+                                src_version_id.as_deref(),
+                                &viewer,
+                            )
+                            .await
+                        {
+                            Ok((_, bytes)) => bytes,
+                            Err(e) => return s3_err_response(e, &resource),
+                        }
+                    };
+                    return match state.hive.upload_part(upload_id, part_num, &part_bytes) {
+                        Ok(part) => {
+                            let mut resp = xml_ok(xml::copy_part_result_xml(&part));
+                            if src_meta.version_id != "null" {
+                                insert_header(
+                                    resp.headers_mut(),
+                                    "x-amz-copy-source-version-id",
+                                    &src_meta.version_id,
+                                );
+                            }
+                            resp
+                        }
+                        Err(e) => s3_err_response(e, &resource),
+                    };
+                }
                 match state.hive.upload_part(upload_id, part_num, &body) {
                     Ok(part) => (
                         StatusCode::OK,
@@ -807,38 +943,13 @@ async fn s3_object_dispatch(
                 Ok(()) => StatusCode::NO_CONTENT.into_response(),
                 Err(e) => s3_err_response(e, &resource),
             },
-            Method::GET => match state.hive.get_multipart_upload(upload_id) {
-                Ok(up) => xml_ok(xml::list_parts_xml(&up)),
-                Err(e) => s3_err_response(e, &resource),
-            },
+            Method::GET => xml_ok(xml::list_parts_xml(&existing_upload)),
             _ => StatusCode::METHOD_NOT_ALLOWED.into_response(),
         };
     }
 
     match method {
         Method::PUT => {
-            // CopyObject when x-amz-copy-source header is present
-            if let Some(copy_src) = headers.get("x-amz-copy-source").and_then(|v| v.to_str().ok()) {
-                let decoded = percent_decode_str(copy_src).decode_utf8_lossy();
-                let trimmed = decoded.trim_start_matches('/');
-                let Some((src_b, src_k)) = trimmed.split_once('/') else {
-                    return s3_err_response(
-                        S3FlyError::InvalidArgument("invalid x-amz-copy-source".into()),
-                        &resource,
-                    );
-                };
-                return match state.hive.copy_object(src_b, src_k, &bucket, &key).await {
-                    Ok(meta) => xml_ok(xml::copy_object_xml(&meta)),
-                    Err(e) => s3_err_response(e, &resource),
-                };
-            }
-
-            let ct = headers
-                .get("content-type")
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("application/octet-stream")
-                .to_string();
-            let user_meta = extract_user_metadata(&headers);
             let scope_override = headers
                 .get("x-s3fly-scope")
                 .and_then(|v| v.to_str().ok())
@@ -849,51 +960,126 @@ async fn s3_object_dispatch(
                 Err(resp) => return resp,
             };
 
-            // Conditional write preconditions (AWS S3 PutObject If-None-Match / If-Match)
-            let if_none_match = headers.get("if-none-match").and_then(|v| v.to_str().ok());
-            let if_match = headers.get("if-match").and_then(|v| v.to_str().ok());
-            if if_none_match.is_some() || if_match.is_some() {
-                let existing = match state.hive.head_object(&bucket, &key, None) {
-                    Ok(meta) => Some(meta),
-                    Err(S3FlyError::NoSuchKey(_)) => None,
+            // CopyObject when x-amz-copy-source header is present
+            if let Some(copy_src) = headers.get("x-amz-copy-source").and_then(|v| v.to_str().ok()) {
+                let (src_bucket, src_key, src_version_id) = match parse_copy_source(copy_src) {
+                    Ok(parsed) => parsed,
                     Err(e) => return s3_err_response(e, &resource),
                 };
-                if let Some(inm) = if_none_match {
-                    if let Some(ref meta) = existing {
-                        if etag_matches(inm, &meta.etag, true) {
-                            return s3_err_response(
-                                S3FlyError::PreconditionFailed(
-                                    "object already exists (If-None-Match)".into(),
-                                ),
-                                &resource,
+                let metadata_directive = headers
+                    .get("x-amz-metadata-directive")
+                    .and_then(|v| v.to_str().ok())
+                    .map(|s| s.trim().to_ascii_uppercase())
+                    .unwrap_or_else(|| "COPY".to_string());
+                if metadata_directive != "COPY" && metadata_directive != "REPLACE" {
+                    return s3_err_response(
+                        S3FlyError::InvalidArgument(format!(
+                            "invalid x-amz-metadata-directive '{metadata_directive}'"
+                        )),
+                        &resource,
+                    );
+                }
+
+                // Evaluate source metadata visibility & copy-source preconditions in O(1)
+                let src_meta = match state.hive.head_object(
+                    &src_bucket,
+                    &src_key,
+                    src_version_id.as_deref(),
+                ) {
+                    Ok(m) => m,
+                    Err(e) => return s3_err_response(e, &resource),
+                };
+                if !viewer.can_view_object(&src_meta) {
+                    return s3_err_response(
+                        S3FlyError::AccessDenied("access denied for current viewer".into()),
+                        &resource,
+                    );
+                }
+                if let Some(cond_resp) =
+                    evaluate_copy_source_preconditions(&headers, &src_meta, &resource)
+                {
+                    return cond_resp;
+                }
+                // Evaluate destination conditional write headers (If-None-Match / If-Match)
+                if let Some(cond_resp) =
+                    evaluate_write_preconditions(&state, &bucket, &key, &headers, &resource)
+                {
+                    return cond_resp;
+                }
+
+                let (src_meta, src_bytes) = match state
+                    .hive
+                    .get_object_for_viewer(
+                        &src_bucket,
+                        &src_key,
+                        src_version_id.as_deref(),
+                        &viewer,
+                    )
+                    .await
+                {
+                    Ok(res) => res,
+                    Err(e) => return s3_err_response(e, &resource),
+                };
+                let (ct, user_meta) = if metadata_directive == "REPLACE" {
+                    let ct = headers
+                        .get("content-type")
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or("application/octet-stream")
+                        .to_string();
+                    (ct, extract_user_metadata(&headers))
+                } else {
+                    (src_meta.content_type.clone(), src_meta.user_metadata.clone())
+                };
+
+                return match state
+                    .hive
+                    .put_object_burst(
+                        &bucket,
+                        &key,
+                        src_bytes,
+                        ct,
+                        user_meta,
+                        None,
+                        scope_override,
+                        Some(&viewer),
+                    )
+                    .await
+                {
+                    Ok(meta) => {
+                        let mut resp = xml_ok(xml::copy_object_xml(&meta));
+                        insert_header(resp.headers_mut(), "x-amz-version-id", &meta.version_id);
+                        if src_meta.version_id != "null" {
+                            insert_header(
+                                resp.headers_mut(),
+                                "x-amz-copy-source-version-id",
+                                &src_meta.version_id,
                             );
                         }
-                    }
-                }
-                if let Some(im) = if_match {
-                    match existing {
-                        None => {
-                            let err = if im.trim() == "*" {
-                                S3FlyError::PreconditionFailed(
-                                    "object does not exist (If-Match: *)".into(),
-                                )
-                            } else {
-                                S3FlyError::NoSuchKey(format!("{bucket}/{key}"))
-                            };
-                            return s3_err_response(err, &resource);
+                        if meta.encrypted {
+                            insert_header(
+                                resp.headers_mut(),
+                                "x-amz-server-side-encryption",
+                                "AES256",
+                            );
                         }
-                        Some(ref meta) => {
-                            if !etag_matches(im, &meta.etag, false) {
-                                return s3_err_response(
-                                    S3FlyError::PreconditionFailed(
-                                        "ETag mismatch (If-Match)".into(),
-                                    ),
-                                    &resource,
-                                );
-                            }
-                        }
+                        resp
                     }
-                }
+                    Err(e) => s3_err_response(e, &resource),
+                };
+            }
+
+            let ct = headers
+                .get("content-type")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("application/octet-stream")
+                .to_string();
+            let user_meta = extract_user_metadata(&headers);
+
+            // Conditional write preconditions (AWS S3 PutObject If-None-Match / If-Match)
+            if let Some(cond_resp) =
+                evaluate_write_preconditions(&state, &bucket, &key, &headers, &resource)
+            {
+                return cond_resp;
             }
 
             match state
@@ -1436,6 +1622,303 @@ fn parse_byte_range(header: &str, total_len: usize) -> s3_fly_core::Result<(usiz
         return Err(S3FlyError::InvalidRange(header.into()));
     }
     Ok((start, end))
+}
+
+/// Parse an AWS S3 `x-amz-copy-source` header into `(bucket, key, optional_version_id)`.
+/// Supports optional leading `/`, percent-encoded keys/query values, `?versionId=...`,
+/// and legacy SDKs that percent-encode the slash between bucket and key (`bucket%2Fkey`).
+fn parse_copy_source(raw: &str) -> s3_fly_core::Result<(String, String, Option<String>)> {
+    let trimmed_raw = raw.trim();
+    let (raw_path, version_id) = match trimmed_raw.split_once('?') {
+        Some((path_part, query_part)) => {
+            let mut vid = None;
+            for pair in query_part.split('&') {
+                if let Some((k, v)) = pair.split_once('=') {
+                    if k == "versionId" && !v.is_empty() {
+                        vid = Some(percent_decode_str(v).decode_utf8_lossy().to_string());
+                    }
+                }
+            }
+            (path_part, vid)
+        }
+        None => (trimmed_raw, None),
+    };
+
+    let stripped = raw_path.trim_start_matches('/');
+    let (src_bucket, src_key) = if let Some((raw_b, raw_k)) = stripped.split_once('/') {
+        (
+            percent_decode_str(raw_b).decode_utf8_lossy().to_string(),
+            percent_decode_str(raw_k).decode_utf8_lossy().to_string(),
+        )
+    } else {
+        let decoded = percent_decode_str(raw_path).decode_utf8_lossy();
+        let dec_trimmed = decoded.trim_start_matches('/');
+        let Some((b, k)) = dec_trimmed.split_once('/') else {
+            return Err(S3FlyError::InvalidArgument(
+                "invalid x-amz-copy-source".into(),
+            ));
+        };
+        (b.to_string(), k.to_string())
+    };
+
+    if src_bucket.is_empty() || src_key.is_empty() {
+        return Err(S3FlyError::InvalidArgument(
+            "invalid x-amz-copy-source".into(),
+        ));
+    }
+    Ok((src_bucket, src_key, version_id))
+}
+
+/// Parse AWS S3 `UploadPartCopy` `x-amz-copy-source-range` header (`bytes=first-last`).
+/// Both bounds are inclusive zero-based offsets and must lie within `0..total_len`.
+fn parse_copy_source_range(header: &str, total_len: u64) -> s3_fly_core::Result<(u64, u64)> {
+    let spec = header
+        .trim()
+        .strip_prefix("bytes=")
+        .ok_or_else(|| {
+            S3FlyError::InvalidArgument(format!("invalid x-amz-copy-source-range '{header}'"))
+        })?
+        .trim();
+    let (start_s, end_s) = spec.split_once('-').ok_or_else(|| {
+        S3FlyError::InvalidArgument(format!("invalid x-amz-copy-source-range '{header}'"))
+    })?;
+    let start_s = start_s.trim();
+    let end_s = end_s.trim();
+    if start_s.is_empty() || end_s.is_empty() {
+        return Err(S3FlyError::InvalidArgument(format!(
+            "x-amz-copy-source-range must specify explicit bytes=first-last: '{header}'"
+        )));
+    }
+    let start = start_s.parse::<u64>().map_err(|_| {
+        S3FlyError::InvalidArgument(format!("invalid x-amz-copy-source-range '{header}'"))
+    })?;
+    let end = end_s.parse::<u64>().map_err(|_| {
+        S3FlyError::InvalidArgument(format!("invalid x-amz-copy-source-range '{header}'"))
+    })?;
+    if start > end {
+        return Err(S3FlyError::InvalidArgument(format!(
+            "invalid x-amz-copy-source-range '{header}'"
+        )));
+    }
+    if total_len == 0 || end >= total_len {
+        return Err(S3FlyError::InvalidRange(header.into()));
+    }
+    Ok((start, end))
+}
+
+/// Evaluate AWS S3 `CopyObject` / `UploadPartCopy` source preconditions:
+/// `x-amz-copy-source-if-match`, `x-amz-copy-source-if-unmodified-since`,
+/// `x-amz-copy-source-if-none-match`, and `x-amz-copy-source-if-modified-since`.
+/// Per AWS S3 specification, any failed precondition returns `412 PreconditionFailed`.
+fn evaluate_copy_source_preconditions(
+    headers: &HeaderMap,
+    src_meta: &s3_fly_core::ObjectMetadata,
+    resource: &str,
+) -> Option<Response> {
+    let last_mod_secs = src_meta.created_at.timestamp();
+    let fail = |msg: &str| s3_err_response(S3FlyError::PreconditionFailed(msg.into()), resource);
+
+    if let Some(im) = headers
+        .get("x-amz-copy-source-if-match")
+        .and_then(|v| v.to_str().ok())
+    {
+        if !etag_matches(im, &src_meta.etag, false) {
+            return Some(fail("ETag mismatch (x-amz-copy-source-if-match)"));
+        }
+    } else if let Some(ius) = headers
+        .get("x-amz-copy-source-if-unmodified-since")
+        .and_then(|v| v.to_str().ok())
+    {
+        if let Some(since) = parse_http_date(ius) {
+            if last_mod_secs > since.timestamp() {
+                return Some(fail(
+                    "source object modified after x-amz-copy-source-if-unmodified-since",
+                ));
+            }
+        }
+    }
+
+    if let Some(inm) = headers
+        .get("x-amz-copy-source-if-none-match")
+        .and_then(|v| v.to_str().ok())
+    {
+        if etag_matches(inm, &src_meta.etag, true) {
+            return Some(fail("ETag matched (x-amz-copy-source-if-none-match)"));
+        }
+    } else if let Some(ims) = headers
+        .get("x-amz-copy-source-if-modified-since")
+        .and_then(|v| v.to_str().ok())
+    {
+        if let Some(since) = parse_http_date(ims) {
+            if last_mod_secs <= since.timestamp() {
+                return Some(fail(
+                    "source object not modified since x-amz-copy-source-if-modified-since",
+                ));
+            }
+        }
+    }
+
+    None
+}
+
+/// Evaluate AWS S3 destination conditional write preconditions (`If-None-Match` / `If-Match`)
+/// shared across `PutObject` and `CopyObject`.
+fn evaluate_write_preconditions(
+    state: &AppState,
+    bucket: &str,
+    key: &str,
+    headers: &HeaderMap,
+    resource: &str,
+) -> Option<Response> {
+    let if_none_match = headers.get("if-none-match").and_then(|v| v.to_str().ok());
+    let if_match = headers.get("if-match").and_then(|v| v.to_str().ok());
+    if if_none_match.is_none() && if_match.is_none() {
+        return None;
+    }
+
+    let existing = match state.hive.head_object(bucket, key, None) {
+        Ok(meta) => Some(meta),
+        Err(S3FlyError::NoSuchKey(_)) => None,
+        Err(e) => return Some(s3_err_response(e, resource)),
+    };
+    if let Some(inm) = if_none_match {
+        if let Some(ref meta) = existing {
+            if etag_matches(inm, &meta.etag, true) {
+                return Some(s3_err_response(
+                    S3FlyError::PreconditionFailed("object already exists (If-None-Match)".into()),
+                    resource,
+                ));
+            }
+        }
+    }
+    if let Some(im) = if_match {
+        match existing {
+            None => {
+                let err = if im.trim() == "*" {
+                    S3FlyError::PreconditionFailed("object does not exist (If-Match: *)".into())
+                } else {
+                    S3FlyError::NoSuchKey(format!("{bucket}/{key}"))
+                };
+                return Some(s3_err_response(err, resource));
+            }
+            Some(ref meta) => {
+                if !etag_matches(im, &meta.etag, false) {
+                    return Some(s3_err_response(
+                        S3FlyError::PreconditionFailed("ETag mismatch (If-Match)".into()),
+                        resource,
+                    ));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Filter, group, and paginate active multipart uploads per AWS S3 `ListMultipartUploads` rules:
+/// sorted lexicographically by `(key, upload_id)`, honoring `prefix`, `delimiter`, `key-marker`,
+/// `upload-id-marker` (only active when `key-marker` is present), and `max-uploads`.
+fn paginate_multipart_uploads<'a>(
+    bucket: &'a str,
+    mut uploads: Vec<s3_fly_core::MultipartUpload>,
+    prefix: &'a str,
+    delimiter: Option<&'a str>,
+    key_marker: Option<&'a str>,
+    upload_id_marker: Option<&'a str>,
+    max_uploads: usize,
+) -> xml::ListMultipartUploadsPage<'a> {
+    let effective_uid_marker = key_marker.and(upload_id_marker);
+    uploads.retain(|u| u.key.starts_with(prefix));
+    uploads.sort_by(|a, b| {
+        a.key
+            .cmp(&b.key)
+            .then_with(|| a.upload_id.cmp(&b.upload_id))
+    });
+
+    enum EmittedMarker {
+        Upload(String, String),
+        Prefix(String),
+    }
+
+    let mut out_uploads = Vec::new();
+    let mut out_prefixes = Vec::new();
+    let mut seen_prefixes = std::collections::BTreeSet::new();
+    let mut last_emitted: Option<EmittedMarker> = None;
+    let mut is_truncated = false;
+
+    if max_uploads > 0 {
+        for upload in uploads {
+            let suffix = &upload.key[prefix.len()..];
+            if let Some(delim) = delimiter {
+                if let Some(pos) = suffix.find(delim) {
+                    let cp = format!("{prefix}{}", &suffix[..pos + delim.len()]);
+                    if let Some(km) = key_marker {
+                        if cp.as_str() <= km {
+                            continue;
+                        }
+                    }
+                    if !seen_prefixes.insert(cp.clone()) {
+                        continue;
+                    }
+                    if out_uploads.len() + out_prefixes.len() >= max_uploads {
+                        is_truncated = true;
+                        break;
+                    }
+                    last_emitted = Some(EmittedMarker::Prefix(cp.clone()));
+                    out_prefixes.push(cp);
+                    continue;
+                }
+            }
+
+            if let Some(km) = key_marker {
+                match effective_uid_marker {
+                    Some(um) => {
+                        if (upload.key.as_str(), upload.upload_id.as_str()) <= (km, um) {
+                            continue;
+                        }
+                    }
+                    None => {
+                        if upload.key.as_str() <= km {
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            if out_uploads.len() + out_prefixes.len() >= max_uploads {
+                is_truncated = true;
+                break;
+            }
+            last_emitted = Some(EmittedMarker::Upload(
+                upload.key.clone(),
+                upload.upload_id.clone(),
+            ));
+            out_uploads.push(upload);
+        }
+    }
+
+    let (next_key_marker, next_upload_id_marker) = if is_truncated {
+        match last_emitted {
+            Some(EmittedMarker::Upload(k, uid)) => (Some(k), Some(uid)),
+            Some(EmittedMarker::Prefix(cp)) => (Some(cp), None),
+            None => (None, None),
+        }
+    } else {
+        (None, None)
+    };
+
+    xml::ListMultipartUploadsPage {
+        bucket,
+        prefix,
+        delimiter,
+        key_marker,
+        upload_id_marker: effective_uid_marker,
+        next_key_marker,
+        next_upload_id_marker,
+        max_uploads,
+        is_truncated,
+        uploads: out_uploads,
+        common_prefixes: out_prefixes,
+    }
 }
 
 // =============================================================================
@@ -3384,5 +3867,115 @@ mod tests {
         assert!(parse_byte_range("bytes=-0", 10).is_err());
         assert!(parse_byte_range("bytes=0-0", 0).is_err());
         assert!(parse_byte_range("items=0-5", 10).is_err());
+    }
+
+    #[test]
+    fn parse_copy_source_handles_slashes_encoding_and_version_id() {
+        assert_eq!(
+            parse_copy_source("/photos/trips/alps.txt").unwrap(),
+            ("photos".into(), "trips/alps.txt".into(), None)
+        );
+        assert_eq!(
+            parse_copy_source("photos/dir/my%20file%3Fv1.txt?versionId=ver-42").unwrap(),
+            (
+                "photos".into(),
+                "dir/my file?v1.txt".into(),
+                Some("ver-42".into())
+            )
+        );
+        assert_eq!(
+            parse_copy_source("%2Fphotos%2Fencoded%2Fpath.bin").unwrap(),
+            ("photos".into(), "encoded/path.bin".into(), None)
+        );
+        assert!(parse_copy_source("only-bucket").is_err());
+        assert!(parse_copy_source("/bucket/").is_err());
+        assert!(parse_copy_source("//key").is_err());
+    }
+
+    #[test]
+    fn parse_copy_source_range_validates_explicit_bounds() {
+        assert_eq!(parse_copy_source_range("bytes=0-4", 10).unwrap(), (0, 4));
+        assert_eq!(parse_copy_source_range("bytes= 5 - 9 ", 10).unwrap(), (5, 9));
+        assert!(matches!(
+            parse_copy_source_range("bytes=5-", 10),
+            Err(S3FlyError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            parse_copy_source_range("bytes=-5", 10),
+            Err(S3FlyError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            parse_copy_source_range("bytes=6-3", 10),
+            Err(S3FlyError::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            parse_copy_source_range("bytes=0-10", 10),
+            Err(S3FlyError::InvalidRange(_))
+        ));
+        assert!(matches!(
+            parse_copy_source_range("bytes=0-0", 0),
+            Err(S3FlyError::InvalidRange(_))
+        ));
+    }
+
+    #[test]
+    fn paginate_multipart_uploads_sorts_groups_and_paginates_duplicate_keys() {
+        let now = Utc::now();
+        let make = |key: &str, id: &str| s3_fly_core::MultipartUpload {
+            upload_id: id.into(),
+            bucket: "b".into(),
+            key: key.into(),
+            content_type: "application/octet-stream".into(),
+            user_metadata: BTreeMap::new(),
+            parts: BTreeMap::new(),
+            initiated_at: now,
+        };
+        let all = vec![
+            make("z.bin", "u1"),
+            make("a.bin", "u2"),
+            make("a.bin", "u1"),
+            make("dir/one.bin", "u3"),
+            make("dir/two.bin", "u4"),
+        ];
+
+        // Page 1: max-uploads=2 with delimiter="/" -> a.bin(u1), a.bin(u2), truncated!
+        let p1 = paginate_multipart_uploads("b", all.clone(), "", Some("/"), None, None, 2);
+        assert!(p1.is_truncated);
+        assert_eq!(p1.uploads.len(), 2);
+        assert_eq!(p1.uploads[0].upload_id, "u1");
+        assert_eq!(p1.uploads[1].upload_id, "u2");
+        assert_eq!(p1.next_key_marker.as_deref(), Some("a.bin"));
+        assert_eq!(p1.next_upload_id_marker.as_deref(), Some("u2"));
+
+        // Page 2 using markers -> CommonPrefixes ["dir/"] + upload "z.bin"
+        let p2 = paginate_multipart_uploads(
+            "b",
+            all.clone(),
+            "",
+            Some("/"),
+            p1.next_key_marker.as_deref(),
+            p1.next_upload_id_marker.as_deref(),
+            2,
+        );
+        assert!(!p2.is_truncated);
+        assert_eq!(p2.common_prefixes, vec!["dir/".to_string()]);
+        assert_eq!(p2.uploads.len(), 1);
+        assert_eq!(p2.uploads[0].key, "z.bin");
+
+        // Mid-duplicate-key pagination: max-uploads=1 advances from a.bin/u1 -> a.bin/u2
+        let mid1 = paginate_multipart_uploads("b", all.clone(), "", None, None, None, 1);
+        assert_eq!(mid1.uploads[0].upload_id, "u1");
+        let mid2 = paginate_multipart_uploads(
+            "b",
+            all,
+            "",
+            None,
+            mid1.next_key_marker.as_deref(),
+            mid1.next_upload_id_marker.as_deref(),
+            1,
+        );
+        assert_eq!(mid2.uploads.len(), 1);
+        assert_eq!(mid2.uploads[0].key, "a.bin");
+        assert_eq!(mid2.uploads[0].upload_id, "u2");
     }
 }

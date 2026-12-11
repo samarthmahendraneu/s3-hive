@@ -2492,3 +2492,487 @@ async fn s3_conditional_headers_ranges_multipart_and_presign_edge_cases() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dir_auth);
 }
+
+#[tokio::test]
+async fn s3_copy_object_conditionals_upload_part_copy_and_list_multipart_uploads() {
+    use chrono::Duration;
+    use s3_fly_server::xml::extract_tag_values;
+
+    let (base, dir) = spawn_test_server(9, "bee-copy-mp-01").await;
+    let client = Client::new();
+
+    // Create bucket and enable versioning so we can test ?versionId in x-amz-copy-source
+    assert_eq!(
+        client
+            .put(format!("{base}/media"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        client
+            .put(format!("{base}/media?versioning"))
+            .body("<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+
+    // Upload v1 and v2 of a source key with space (percent-encoded on copy)
+    let put_v1 = client
+        .put(format!("{base}/media/folder/hello%20world.txt"))
+        .header("content-type", "text/plain")
+        .header("x-amz-meta-author", "alice")
+        .body("VERSION-ONE-DATA")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put_v1.status(), 200);
+    let v1_id = put_v1
+        .headers()
+        .get("x-amz-version-id")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+
+    let put_v2 = client
+        .put(format!("{base}/media/folder/hello%20world.txt"))
+        .header("content-type", "text/plain")
+        .header("x-amz-meta-author", "bob")
+        .body("0123456789ABCDEF")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put_v2.status(), 200);
+    let v2_etag = put_v2
+        .headers()
+        .get("etag")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+
+    let past_http = (Utc::now() - Duration::hours(2))
+        .format("%a, %d %b %Y %H:%M:%S GMT")
+        .to_string();
+    let future_http = (Utc::now() + Duration::hours(2))
+        .format("%a, %d %b %Y %H:%M:%S GMT")
+        .to_string();
+
+    // --- 1. CopyObject Conditional Preconditions ---
+    // x-amz-copy-source-if-match mismatch -> 412 PreconditionFailed
+    let cp_mismatch = client
+        .put(format!("{base}/media/copied.txt"))
+        .header("x-amz-copy-source", "/media/folder/hello%20world.txt")
+        .header("x-amz-copy-source-if-match", "\"wrong-etag\"")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cp_mismatch.status(), 412);
+    assert!(cp_mismatch
+        .text()
+        .await
+        .unwrap()
+        .contains("<Code>PreconditionFailed</Code>"));
+
+    // x-amz-copy-source-if-none-match matching current ETag -> 412 PreconditionFailed
+    let cp_inm_fail = client
+        .put(format!("{base}/media/copied.txt"))
+        .header("x-amz-copy-source", "/media/folder/hello%20world.txt")
+        .header("x-amz-copy-source-if-none-match", &v2_etag)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cp_inm_fail.status(), 412);
+
+    // x-amz-copy-source-if-modified-since in future -> 412
+    let cp_ims_fail = client
+        .put(format!("{base}/media/copied.txt"))
+        .header("x-amz-copy-source", "/media/folder/hello%20world.txt")
+        .header("x-amz-copy-source-if-modified-since", &future_http)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cp_ims_fail.status(), 412);
+
+    // x-amz-copy-source-if-unmodified-since in past -> 412
+    let cp_ius_fail = client
+        .put(format!("{base}/media/copied.txt"))
+        .header("x-amz-copy-source", "/media/folder/hello%20world.txt")
+        .header("x-amz-copy-source-if-unmodified-since", &past_http)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cp_ius_fail.status(), 412);
+
+    // Precedence: matching if-match overrides stale if-unmodified-since -> 200 OK
+    let cp_ok = client
+        .put(format!("{base}/media/copied.txt"))
+        .header("x-amz-copy-source", "/media/folder/hello%20world.txt")
+        .header("x-amz-copy-source-if-match", &v2_etag)
+        .header("x-amz-copy-source-if-unmodified-since", &past_http)
+        .header("x-amz-copy-source-if-none-match", "\"different\"")
+        .header("if-none-match", "*")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cp_ok.status(), 200);
+    assert!(cp_ok.headers().get("x-amz-copy-source-version-id").is_some());
+    assert!(cp_ok.text().await.unwrap().contains("<CopyObjectResult"));
+
+    // Destination If-None-Match: * now rejects overwrite -> 412
+    let cp_dup = client
+        .put(format!("{base}/media/copied.txt"))
+        .header("x-amz-copy-source", "/media/folder/hello%20world.txt")
+        .header("if-none-match", "*")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cp_dup.status(), 412);
+
+    // Metadata preservation (default COPY) vs REPLACE + invalid directive -> 400
+    let head_copied = client
+        .head(format!("{base}/media/copied.txt"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(head_copied.headers().get("x-amz-meta-author").unwrap(), "bob");
+
+    let cp_replace = client
+        .put(format!("{base}/media/replaced.txt"))
+        .header("x-amz-copy-source", "/media/folder/hello%20world.txt")
+        .header("x-amz-metadata-directive", "REPLACE")
+        .header("content-type", "application/json")
+        .header("x-amz-meta-editor", "charlie")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cp_replace.status(), 200);
+    let head_rep = client
+        .head(format!("{base}/media/replaced.txt"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        head_rep.headers().get("content-type").unwrap(),
+        "application/json"
+    );
+    assert!(head_rep.headers().get("x-amz-meta-author").is_none());
+    assert_eq!(
+        head_rep.headers().get("x-amz-meta-editor").unwrap(),
+        "charlie"
+    );
+
+    let cp_bad_dir = client
+        .put(format!("{base}/media/bad-dir.txt"))
+        .header("x-amz-copy-source", "/media/folder/hello%20world.txt")
+        .header("x-amz-metadata-directive", "MERGE")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cp_bad_dir.status(), 400);
+
+    // CopyObject targeting historical ?versionId=<v1>
+    let cp_v1 = client
+        .put(format!("{base}/media/restored-v1.txt"))
+        .header(
+            "x-amz-copy-source",
+            format!("/media/folder/hello%20world.txt?versionId={v1_id}"),
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(cp_v1.status(), 200);
+    assert_eq!(
+        cp_v1
+            .headers()
+            .get("x-amz-copy-source-version-id")
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        v1_id
+    );
+    assert_eq!(
+        client
+            .get(format!("{base}/media/restored-v1.txt"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+        "VERSION-ONE-DATA"
+    );
+
+    // --- 2. UploadPartCopy with x-amz-copy-source-range & preconditions ---
+    let init_xml = client
+        .post(format!("{base}/media/stitched.bin?uploads"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let copy_uid = extract_tag_values(&init_xml, "UploadId").pop().unwrap();
+
+    // Wrong key with valid uploadId -> 404 NoSuchUpload
+    assert_eq!(
+        client
+            .get(format!("{base}/media/wrong-key.bin?uploadId={copy_uid}"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+
+    // Failed precondition on UploadPartCopy -> 412
+    assert_eq!(
+        client
+            .put(format!(
+                "{base}/media/stitched.bin?partNumber=1&uploadId={copy_uid}"
+            ))
+            .header("x-amz-copy-source", "/media/folder/hello%20world.txt")
+            .header("x-amz-copy-source-if-match", "\"bad-etag\"")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        412
+    );
+
+    // Malformed range -> 400, out-of-bounds range -> 416 with Content-Range
+    assert_eq!(
+        client
+            .put(format!(
+                "{base}/media/stitched.bin?partNumber=1&uploadId={copy_uid}"
+            ))
+            .header("x-amz-copy-source", "/media/folder/hello%20world.txt")
+            .header("x-amz-copy-source-range", "bytes=5-")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+    let oob_copy = client
+        .put(format!(
+            "{base}/media/stitched.bin?partNumber=1&uploadId={copy_uid}"
+        ))
+        .header("x-amz-copy-source", "/media/folder/hello%20world.txt")
+        .header("x-amz-copy-source-range", "bytes=0-99")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(oob_copy.status(), 416);
+    assert_eq!(
+        oob_copy
+            .headers()
+            .get("content-range")
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "bytes */16"
+    );
+
+    // Valid UploadPartCopy slices: "012345" + "ABCDEF"
+    let upc1 = client
+        .put(format!(
+            "{base}/media/stitched.bin?partNumber=1&uploadId={copy_uid}"
+        ))
+        .header("x-amz-copy-source", "/media/folder/hello%20world.txt")
+        .header("x-amz-copy-source-if-match", &v2_etag)
+        .header("x-amz-copy-source-range", "bytes=0-5")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(upc1.status(), 200);
+    let upc1_xml = upc1.text().await.unwrap();
+    assert!(upc1_xml.contains("<CopyPartResult"));
+    let upc1_etag = extract_tag_values(&upc1_xml, "ETag")
+        .pop()
+        .unwrap()
+        .replace("&quot;", "");
+
+    let upc2 = client
+        .put(format!(
+            "{base}/media/stitched.bin?partNumber=2&uploadId={copy_uid}"
+        ))
+        .header("x-amz-copy-source", "/media/folder/hello%20world.txt")
+        .header("x-amz-copy-source-range", "bytes=10-15")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(upc2.status(), 200);
+    let upc2_xml = upc2.text().await.unwrap();
+    let upc2_etag = extract_tag_values(&upc2_xml, "ETag")
+        .pop()
+        .unwrap()
+        .replace("&quot;", "");
+
+    let complete_xml = format!(
+        "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>\"{upc1_etag}\"</ETag></Part><Part><PartNumber>2</PartNumber><ETag>\"{upc2_etag}\"</ETag></Part></CompleteMultipartUpload>"
+    );
+    assert_eq!(
+        client
+            .post(format!("{base}/media/stitched.bin?uploadId={copy_uid}"))
+            .body(complete_xml)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        200
+    );
+    assert_eq!(
+        client
+            .get(format!("{base}/media/stitched.bin"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap(),
+        "012345ABCDEF"
+    );
+
+    // --- 3. ListMultipartUploads (prefix, delimiter, pagination, duplicate keys) ---
+    let mut created_uploads: Vec<(String, String)> = Vec::new();
+    for key in [
+        "dup.bin",
+        "dup.bin",
+        "videos/a.mp4",
+        "videos/b.mp4",
+        "docs/readme.md",
+    ] {
+        let xml = client
+            .post(format!("{base}/media/{key}?uploads"))
+            .send()
+            .await
+            .unwrap()
+            .text()
+            .await
+            .unwrap();
+        let uid = extract_tag_values(&xml, "UploadId").pop().unwrap();
+        created_uploads.push((key.to_string(), uid));
+    }
+    created_uploads.sort();
+
+    // Non-existent bucket -> 404 NoSuchBucket
+    assert_eq!(
+        client
+            .get(format!("{base}/no-such-bucket?uploads"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        404
+    );
+
+    // Invalid max-uploads -> 400 InvalidArgument
+    assert_eq!(
+        client
+            .get(format!("{base}/media?uploads&max-uploads=notanumber"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        400
+    );
+
+    // Prefix filter
+    let vid_xml = client
+        .get(format!("{base}/media?uploads&prefix=videos/"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(
+        extract_tag_values(&vid_xml, "Key"),
+        vec!["videos/a.mp4".to_string(), "videos/b.mp4".to_string()]
+    );
+
+    // Delimiter="/" groups docs/ and videos/ into CommonPrefixes while returning top-level dup.bin x2
+    let delim_xml = client
+        .get(format!("{base}/media?uploads&delimiter=/"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(
+        extract_tag_values(&delim_xml, "Key"),
+        vec!["dup.bin".to_string(), "dup.bin".to_string()]
+    );
+    assert!(delim_xml.contains("<CommonPrefixes><Prefix>docs/</Prefix></CommonPrefixes>"));
+    assert!(delim_xml.contains("<CommonPrefixes><Prefix>videos/</Prefix></CommonPrefixes>"));
+
+    // Multi-page pagination with max-uploads=2 across duplicate keys
+    let mut collected: Vec<(String, String)> = Vec::new();
+    let mut key_marker: Option<String> = None;
+    let mut uid_marker: Option<String> = None;
+    let mut pages = 0usize;
+    loop {
+        pages += 1;
+        let mut url = format!("{base}/media?uploads&max-uploads=2");
+        if let Some(ref km) = key_marker {
+            url.push_str(&format!("&key-marker={km}"));
+        }
+        if let Some(ref um) = uid_marker {
+            url.push_str(&format!("&upload-id-marker={um}"));
+        }
+        let xml = client.get(&url).send().await.unwrap().text().await.unwrap();
+        let keys = extract_tag_values(&xml, "Key");
+        let uids = extract_tag_values(&xml, "UploadId");
+        assert_eq!(keys.len(), uids.len());
+        for (k, u) in keys.into_iter().zip(uids) {
+            collected.push((k, u));
+        }
+        let truncated = extract_tag_values(&xml, "IsTruncated")
+            .pop()
+            .unwrap_or_default();
+        if truncated == "true" {
+            key_marker = extract_tag_values(&xml, "NextKeyMarker").pop();
+            uid_marker = extract_tag_values(&xml, "NextUploadIdMarker").pop();
+            assert!(key_marker.is_some());
+            assert!(uid_marker.is_some());
+        } else {
+            break;
+        }
+        assert!(pages < 10, "pagination loop did not terminate");
+    }
+    assert_eq!(pages, 3);
+    assert_eq!(collected, created_uploads);
+
+    // Abort all remaining uploads and verify GET /{bucket}?uploads is now empty
+    for (k, u) in &created_uploads {
+        assert_eq!(
+            client
+                .delete(format!("{base}/media/{k}?uploadId={u}"))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            204
+        );
+    }
+    let empty_xml = client
+        .get(format!("{base}/media?uploads"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(extract_tag_values(&empty_xml, "UploadId").is_empty());
+    assert!(empty_xml.contains("<IsTruncated>false</IsTruncated>"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

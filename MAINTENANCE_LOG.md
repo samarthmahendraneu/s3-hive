@@ -4,6 +4,29 @@ Automated maintenance entries for `samarthmahendraneu/s3-hive`.
 
 ---
 
+## 2026-12-11 — S3 `CopyObject` Conditionals, `UploadPartCopy`, and Paginated `ListMultipartUploads`
+- **Branch**: `auto/2026-12-11-s3-copy-multipart-compat`
+- **Summary**:
+  - **`CopyObject` Hardening (`crates/s3-fly-server/src/router.rs`)**:
+    - Added `parse_copy_source` supporting optional leading `/`, percent-encoded keys (`%20`, `%3F`, legacy `%2F`), and `?versionId=...` historical version copies.
+    - Added O(1) `evaluate_copy_source_preconditions` implementing AWS S3 `x-amz-copy-source-if-match`, `x-amz-copy-source-if-unmodified-since`, `x-amz-copy-source-if-none-match`, and `x-amz-copy-source-if-modified-since` (returning `412 PreconditionFailed` on failure before decoding shards) plus shared `evaluate_write_preconditions` for destination `If-Match`/`If-None-Match`.
+    - Enforced `resolve_s3_viewer` + `viewer.can_view_object(&src_meta)` on `CopyObject` (closing an authorization bypass where copies skipped viewer visibility checks), added `x-amz-metadata-directive` (`COPY` vs `REPLACE`), and returned `x-amz-version-id`, `x-amz-copy-source-version-id`, and `x-amz-server-side-encryption` headers.
+  - **`UploadPartCopy` & Multipart Route Integrity (`router.rs`, `xml.rs`)**:
+    - Implemented S3 `UploadPartCopy` (`PUT /{bucket}/{key}?partNumber=N&uploadId=ID` with `x-amz-copy-source`), supporting copy-source preconditions, explicit `x-amz-copy-source-range: bytes=first-last` via O(1) stripe-selective `get_object_range_for_viewer`, and `CopyPartResult` XML (`xml::copy_part_result_xml`).
+    - Verified `(bucket, key)` ownership on all `?uploadId=...` multipart operations (`PUT`/`POST`/`DELETE`/`GET`) so mismatched paths return `404 NoSuchUpload`.
+  - **Spec-Compliant `ListMultipartUploads` (`router.rs`, `xml.rs`)**:
+    - Added `paginate_multipart_uploads` and `xml::list_multipart_uploads_page_xml` supporting deterministic `(key, upload_id)` sorting, `prefix`, `delimiter` (`<CommonPrefixes>`), `max-uploads` (validated & clamped to `<= 1000`), and multi-page `(key-marker, upload-id-marker)` pagination across duplicate keys.
+  - **Tests**: Added 4 unit tests in `crates/s3-fly-server/src/router.rs` & `xml.rs` plus end-to-end HTTP integration test `s3_copy_object_conditionals_upload_part_copy_and_list_multipart_uploads` in `crates/s3-fly-server/tests/s3_api.rs`.
+- **Verification**:
+  - `cargo test --locked -p s3-fly-core -p s3-fly-storage -p s3-fly-immune -p s3-fly-cortex -p s3-fly-swarm -p s3-fly-sim -p s3-hive -p s3-fly-server --lib`: **77 passed, 0 failed** (`core` 31, `cortex` 2, `immune` 2, `server` lib 13, `sim` 1, `storage` 11, `swarm` 17, `s3-hive` 0).
+  - `cargo test --locked -p s3-fly-server --test s3_api`: **12 passed, 0 failed** (local loopback HTTP integration suite).
+  - `cargo test --locked -p s3-fly-android -p s3-fly-ios`: **2 passed, 0 failed**.
+  - `cargo check --locked -p s3-fly-desktop` & `cargo clippy --locked -p s3-fly-server --no-deps --tests`: **passed (0 errors, 0 warnings)**.
+- **Next Priority**:
+  - Curate a concrete `Good First Issues` section in `CONTRIBUTING.md`, or audit `crates.io` publish readiness (`cargo publish --dry-run`) and CLI error troubleshooting hints in `crates/s3-fly-server/src/cli.rs`.
+
+---
+
 ## 2026-12-09 — GPUI Desktop UI Audit, Contrast Fixes, Global Transfer Dock & Zero-Warning Cleanup
 - **Branch**: `auto/2026-12-09-desktop-ui-contrast-transfer-polish`
 - **Summary**:
