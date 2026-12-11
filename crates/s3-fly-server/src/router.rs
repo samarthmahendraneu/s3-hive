@@ -1198,7 +1198,11 @@ fn decode_aws_chunked_if_needed(headers: &HeaderMap, body: Bytes) -> s3_fly_core
 
     let raw = body.as_ref();
     let mut cursor = 0usize;
-    let mut out = Vec::with_capacity(expected_len.unwrap_or(raw.len()));
+    // Cap the pre-allocation at the framed body size: the decoded output can
+    // never exceed it, and expected_len is client-supplied — an unbounded
+    // with_capacity(huge) would abort instead of reaching the length-mismatch
+    // rejection below.
+    let mut out = Vec::with_capacity(expected_len.unwrap_or(raw.len()).min(raw.len()));
     let mut saw_terminator = false;
 
     while cursor < raw.len() {
@@ -3422,6 +3426,28 @@ mod tests {
         let mismatched = Bytes::from_static(b"4;chunk-signature=deadbeef\r\nabcd\r\n0\r\n\r\n");
         assert!(matches!(
             decode_aws_chunked_if_needed(&headers, mismatched),
+            Err(S3FlyError::InvalidArgument(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_huge_decoded_content_length_without_preallocating_it() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-amz-content-sha256",
+            HeaderValue::from_static("STREAMING-AWS4-HMAC-SHA256-PAYLOAD"),
+        );
+        headers.insert(
+            "x-amz-decoded-content-length",
+            HeaderValue::from_str(&usize::MAX.to_string()).unwrap(),
+        );
+
+        // Valid framing of 4 bytes, but the client claims an enormous decoded
+        // length: must be a length-mismatch InvalidArgument, not an abort from
+        // Vec::with_capacity(usize::MAX).
+        let body = Bytes::from_static(b"4;chunk-signature=deadbeef\r\nabcd\r\n0\r\n\r\n");
+        assert!(matches!(
+            decode_aws_chunked_if_needed(&headers, body),
             Err(S3FlyError::InvalidArgument(_))
         ));
     }
