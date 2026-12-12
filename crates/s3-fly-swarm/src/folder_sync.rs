@@ -830,6 +830,12 @@ fn guess_content_type(path: &str) -> String {
 mod tests {
     use super::*;
 
+    fn only_rule(manager: &FolderSyncManager) -> FolderSyncRule {
+        let rules = manager.list_rules();
+        assert_eq!(rules.len(), 1, "expected exactly one sync rule");
+        rules.into_iter().next().unwrap()
+    }
+
     #[test]
     fn expands_tilde_paths_and_creates_unique_conflict_names() {
         let home = std::env::var("HOME")
@@ -855,5 +861,57 @@ mod tests {
         assert!(c2.to_string_lossy().contains("notes.sync-conflict-mac-01-"));
         assert!(c2.to_string_lossy().ends_with(".md"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn paused_rule_stays_paused_after_reopen_and_reenable_persists() {
+        let base =
+            std::env::temp_dir().join(format!("s3-fly-folder-sync-paused-{}", Uuid::new_v4()));
+        let state_root = base.join("state");
+        let local_folder = base.join("local-folder");
+        fs::create_dir_all(&local_folder).unwrap();
+        fs::write(local_folder.join("notes.txt"), b"paused rule fixture").unwrap();
+
+        let manager = FolderSyncManager::open(&state_root).unwrap();
+        let rule = manager
+            .add_rule(
+                local_folder.clone(),
+                "family-drive".to_string(),
+                "docs".to_string(),
+                StorageVisibility::Common,
+            )
+            .unwrap();
+        assert!(rule.enabled, "new rules start enabled");
+
+        let paused = manager.set_enabled(&rule.id, false).unwrap();
+        assert!(!paused.enabled);
+        drop(manager);
+
+        // Reopen (restart): the paused rule is loaded back with its
+        // configured identity and remains disabled.
+        let reopened = FolderSyncManager::open(&state_root).unwrap();
+        let rule = only_rule(&reopened);
+        assert_eq!(rule.id, paused.id);
+        assert_eq!(rule.local_path, local_folder);
+        assert_eq!(rule.bucket, "family-drive");
+        assert_eq!(rule.prefix, "docs");
+        assert!(!rule.enabled, "paused rule must stay paused after reopen");
+
+        // Re-enabling persists as well.
+        let enabled = reopened.set_enabled(&rule.id, true).unwrap();
+        assert!(enabled.enabled);
+        drop(reopened);
+
+        let reopened = FolderSyncManager::open(&state_root).unwrap();
+        let rule = only_rule(&reopened);
+        assert_eq!(rule.local_path, local_folder);
+        assert_eq!(rule.bucket, "family-drive");
+        assert_eq!(rule.prefix, "docs");
+        assert!(
+            rule.enabled,
+            "re-enabled rule must stay enabled after reopen"
+        );
+
+        let _ = fs::remove_dir_all(&base);
     }
 }
