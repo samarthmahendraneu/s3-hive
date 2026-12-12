@@ -1,0 +1,6 @@
+name = "s3-hive-formal"
+version = "0.1.0"
+defaultTargets = ["S3HiveFormal"]
+
+[[lean_lib]]
+name = "S3HiveFormal"
