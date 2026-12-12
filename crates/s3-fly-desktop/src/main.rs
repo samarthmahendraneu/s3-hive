@@ -13,8 +13,8 @@ use crate::state::DesktopCore;
 use crate::theme::*;
 use gpui::{
     div, point, prelude::*, px, rgb, rgba, size, App, Application, Bounds, ClipboardItem, Context,
-    ExternalPaths, FocusHandle, FontWeight, KeyDownEvent, PathPromptOptions, SharedString,
-    TitlebarOptions, Window, WindowBounds, WindowOptions,
+    ExternalPaths, FocusHandle, FontWeight, KeyDownEvent, PathPromptOptions, ScrollHandle,
+    SharedString, TitlebarOptions, Window, WindowBounds, WindowOptions,
 };
 use s3_fly_core::{
     BucketConfig, NodeInfo, NodeState, ObjectMetadata, OrganismEvent, PollinatorPass,
@@ -22,7 +22,8 @@ use s3_fly_core::{
 };
 use s3_fly_swarm::{
     BrowseResponse, FolderSyncRule, GroupOverview, ObjectPreview, OrganismStatus, P2pStatus,
-    SearchResponse, V3EngineStatus, VaultInfo,
+    SearchBucketHit, SearchFileHit, SearchFolderHit, SearchGroupHit, SearchResponse,
+    V3EngineStatus, VaultInfo,
 };
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -65,6 +66,53 @@ pub enum GroupFormMode {
     JoinPassphrase,
 }
 
+/// One selectable row of the flattened Ctrl+K search results, in the order
+/// the modal displays them: visible files, folders, spaces, then groups.
+#[derive(Debug, Clone)]
+// The group payload is carried for display parity; activating a group only
+// needs to switch tabs, as the mouse handler does.
+#[allow(dead_code)]
+enum SearchRow {
+    File(SearchFileHit),
+    Folder(SearchFolderHit),
+    Bucket(SearchBucketHit),
+    Group(SearchGroupHit),
+}
+
+/// Flatten `results` into display rows, mirroring `render_search_modal`:
+/// visible files (`.shard` hits hidden in Everyday mode, max 12), folders
+/// (max 6), spaces, then groups.
+fn search_rows_for(results: &SearchResponse, everyday: bool) -> Vec<SearchRow> {
+    let mut rows = Vec::new();
+    rows.extend(
+        results
+            .files
+            .iter()
+            .filter(|f| !everyday || !f.name.ends_with(".shard"))
+            .take(12)
+            .map(|f| SearchRow::File(f.clone())),
+    );
+    rows.extend(
+        results
+            .folders
+            .iter()
+            .take(6)
+            .map(|d| SearchRow::Folder(d.clone())),
+    );
+    rows.extend(results.buckets.iter().map(|b| SearchRow::Bucket(b.clone())));
+    rows.extend(results.groups.iter().map(|g| SearchRow::Group(g.clone())));
+    rows
+}
+
+/// Clamp a selection index after moving by `delta` within `len` rows
+/// (no wraparound; an empty list always selects index 0).
+fn clamped_search_index(current: usize, delta: i32, len: usize) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    (current as i32 + delta).clamp(0, len as i32 - 1) as usize
+}
+
 #[derive(Debug, Clone)]
 pub struct ActiveShareLink {
     pub key: String,
@@ -101,6 +149,13 @@ pub struct S3FlyDesktopApp {
     pub search_open: bool,
     pub search_query: String,
     pub search_results: SearchResponse,
+    pub search_selected_index: usize,
+    pub search_scroll_handle: ScrollHandle,
+    /// Flat index the scroll container was last scrolled to for keyboard
+    /// navigation, so render only calls `scroll_to_item` when the selection
+    /// actually changes instead of on every frame (which would fight
+    /// mouse-wheel scrolling of the results list).
+    pub search_scrolled_for: std::cell::Cell<Option<usize>>,
     pub active_input: ActiveInput,
     pub input_folder: String,
     pub input_space: String,
@@ -194,6 +249,9 @@ impl S3FlyDesktopApp {
             search_open: false,
             search_query: String::new(),
             search_results,
+            search_selected_index: 0,
+            search_scroll_handle: ScrollHandle::new(),
+            search_scrolled_for: std::cell::Cell::new(None),
             active_input: ActiveInput::None,
             input_folder: String::new(),
             input_space: String::new(),
@@ -327,6 +385,7 @@ impl S3FlyDesktopApp {
         );
         if self.search_open {
             self.search_results = self.core.search_all_for_viewer(&self.search_query, &viewer);
+            self.clamp_search_selection();
         }
         self.groups = self.core.list_groups();
         if self
@@ -482,7 +541,9 @@ impl S3FlyDesktopApp {
                 }
                 if self.active_input == ActiveInput::Search {
                     let viewer = self.current_viewer();
-                    self.search_results = self.core.search_all_for_viewer(&self.search_query, &viewer);
+                    self.search_results =
+                        self.core.search_all_for_viewer(&self.search_query, &viewer);
+                    self.search_selected_index = 0;
                 }
                 cx.notify();
             }
@@ -532,6 +593,7 @@ impl S3FlyDesktopApp {
             if self.active_input == ActiveInput::Search {
                 let viewer = self.current_viewer();
                 self.search_results = self.core.search_all_for_viewer(&self.search_query, &viewer);
+                self.search_selected_index = 0;
             }
             cx.notify();
             return;
@@ -540,18 +602,8 @@ impl S3FlyDesktopApp {
         if ks.key == "enter" {
             match self.active_input {
                 ActiveInput::Search => {
-                    if let Some(first_file) = self.search_results.files.first().cloned() {
-                        self.action_close_search(cx);
-                        self.active_scope = first_file.storage_scope;
-                        self.action_select_bucket(&first_file.bucket, &first_file.folder, cx);
-                        self.action_select_preview(&first_file.key, cx);
-                    } else if let Some(first_dir) = self.search_results.folders.first().cloned() {
-                        self.action_close_search(cx);
-                        self.active_scope = StorageVisibility::Common;
-                        self.action_select_bucket(&first_dir.bucket, &first_dir.prefix, cx);
-                    } else if let Some(first_b) = self.search_results.buckets.first().cloned() {
-                        self.action_close_search(cx);
-                        self.action_select_bucket(&first_b.name, "", cx);
+                    if let Some(row) = self.selected_search_row() {
+                        self.activate_search_row(row, cx);
                     }
                 }
                 ActiveInput::NewFolder => self.action_submit_new_folder(cx),
@@ -569,6 +621,15 @@ impl S3FlyDesktopApp {
             return;
         }
 
+        // Up/Down move the visible selection through flattened search rows.
+        if self.active_input == ActiveInput::Search && (ks.key == "up" || ks.key == "down") {
+            let delta = if ks.key == "down" { 1 } else { -1 };
+            if self.move_search_selection(delta) {
+                cx.notify();
+            }
+            return;
+        }
+
         if !ks.modifiers.platform && !ks.modifiers.control {
             if let Some(ch) = &ks.key_char {
                 if !ch.is_empty() && !ch.chars().any(|c| c.is_control()) {
@@ -577,10 +638,64 @@ impl S3FlyDesktopApp {
                     }
                     if self.active_input == ActiveInput::Search {
                         let viewer = self.current_viewer();
-                        self.search_results = self.core.search_all_for_viewer(&self.search_query, &viewer);
+                        self.search_results =
+                            self.core.search_all_for_viewer(&self.search_query, &viewer);
+                        self.search_selected_index = 0;
                     }
                     cx.notify();
                 }
+            }
+        }
+    }
+
+    fn search_rows(&self) -> Vec<SearchRow> {
+        search_rows_for(&self.search_results, self.is_everyday())
+    }
+
+    fn selected_search_row(&self) -> Option<SearchRow> {
+        self.search_rows()
+            .into_iter()
+            .nth(self.search_selected_index)
+    }
+
+    fn clamp_search_selection(&mut self) {
+        let len = self.search_rows().len();
+        self.search_selected_index = clamped_search_index(self.search_selected_index, 0, len);
+    }
+
+    fn move_search_selection(&mut self, delta: i32) -> bool {
+        let next =
+            clamped_search_index(self.search_selected_index, delta, self.search_rows().len());
+        let changed = next != self.search_selected_index;
+        self.search_selected_index = next;
+        changed
+    }
+
+    fn activate_search_row(&mut self, row: SearchRow, cx: &mut Context<Self>) {
+        match row {
+            SearchRow::File(file) => {
+                self.action_close_search(cx);
+                self.active_scope = file.storage_scope;
+                self.action_select_bucket(&file.bucket, &file.folder, cx);
+                self.action_select_preview(&file.key, cx);
+            }
+            SearchRow::Folder(folder) => {
+                self.action_close_search(cx);
+                // Match the file-row behaviour: open in the hit's own scope
+                // (its visibility is the objects' storage_scope), not always Common.
+                self.active_scope = folder.visibility;
+                self.action_select_bucket(&folder.bucket, &folder.prefix, cx);
+            }
+            SearchRow::Bucket(bucket) => {
+                self.action_close_search(cx);
+                self.action_select_bucket(&bucket.name, "", cx);
+            }
+            SearchRow::Group(group) => {
+                self.action_close_search(cx);
+                self.selected_topology_group_id = Some(group.id);
+                self.active_tab = NavTab::Groups;
+                self.refresh();
+                cx.notify();
             }
         }
     }
@@ -589,6 +704,8 @@ impl S3FlyDesktopApp {
         self.search_open = true;
         let viewer = self.current_viewer();
         self.search_results = self.core.search_all_for_viewer(&self.search_query, &viewer);
+        self.search_selected_index = 0;
+        self.search_scrolled_for.set(None);
         self.focus_input(ActiveInput::Search, window, cx);
     }
 
@@ -3705,8 +3822,22 @@ impl S3FlyDesktopApp {
             .min_w_0()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&self.search_scroll_handle)
             .p_3()
             .gap_2();
+
+        // Flattened row index (for selection) and direct-child index of the
+        // scroll container (headers included, for scroll_to_item).
+        let mut flat_index = 0usize;
+        let mut child_index = 0usize;
+
+        // Only scroll when the keyboard selection changed since the last
+        // render; re-rendering (e.g. the cursor blink) must not snap the
+        // list back after the user scrolls it with the mouse.
+        let should_scroll = self.search_scrolled_for.get() != Some(self.search_selected_index);
+        if should_scroll {
+            self.search_scrolled_for.set(Some(self.search_selected_index));
+        }
 
         let sr = &self.search_results;
         let ev = self.is_everyday();
@@ -3731,11 +3862,16 @@ impl S3FlyDesktopApp {
                     .text_color(rgb(INK_MUTED))
                     .child(format!("FILES ({})", visible_files.len())),
             );
+            child_index += 1;
             for (idx, f) in visible_files.iter().take(12).enumerate() {
                 let b = f.bucket.clone();
                 let folder = f.folder.clone();
                 let key = f.key.clone();
                 let f_scope = f.storage_scope;
+                let is_selected = flat_index == self.search_selected_index;
+                if is_selected && should_scroll {
+                    self.search_scroll_handle.scroll_to_item(child_index);
+                }
                 let (v_lbl, v_bg, v_bd, v_ink) = match f.storage_scope {
                     StorageVisibility::PrivateVault => {
                         ("Private", TINT_VIOLET_BG, TINT_VIOLET_BD, ACCENT_VIOLET)
@@ -3765,6 +3901,7 @@ impl S3FlyDesktopApp {
                         .px_3()
                         .py_2()
                         .rounded(px(11.0))
+                        .bg(rgba(if is_selected { TINT_BLUE_BG } else { 0 }))
                         .hover(|s| s.bg(rgba(TINT_BLUE_BG)))
                         .flex()
                         .flex_row()
@@ -3829,6 +3966,8 @@ impl S3FlyDesktopApp {
                                 ),
                         ),
                 );
+                flat_index += 1;
+                child_index += 1;
             }
         }
 
@@ -3844,9 +3983,15 @@ impl S3FlyDesktopApp {
                     .text_color(rgb(INK_MUTED))
                     .child(format!("FOLDERS ({})", sr.folders.len())),
             );
+            child_index += 1;
             for (idx, d) in sr.folders.iter().take(6).enumerate() {
                 let b = d.bucket.clone();
                 let p = d.prefix.clone();
+                let fvis = d.visibility;
+                let is_selected = flat_index == self.search_selected_index;
+                if is_selected && should_scroll {
+                    self.search_scroll_handle.scroll_to_item(child_index);
+                }
                 results = results.child(
                     div()
                         .id(SharedString::from(format!("sr-dir-{idx}")))
@@ -3855,6 +4000,7 @@ impl S3FlyDesktopApp {
                         .px_3()
                         .py_2()
                         .rounded(px(9.0))
+                        .bg(rgba(if is_selected { TINT_GOLD_BG } else { 0 }))
                         .hover(|s| s.bg(rgba(TINT_GOLD_BG)))
                         .flex()
                         .flex_row()
@@ -3863,7 +4009,7 @@ impl S3FlyDesktopApp {
                         .gap_3()
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.action_close_search(cx);
-                            this.active_scope = StorageVisibility::Common;
+                            this.active_scope = fvis;
                             this.action_select_bucket(&b, &p, cx);
                         }))
                         .child(
@@ -3892,6 +4038,8 @@ impl S3FlyDesktopApp {
                         )
                         .child(neutral_chip(format!("{} files", d.file_count))),
                 );
+                flat_index += 1;
+                child_index += 1;
             }
         }
 
@@ -3907,8 +4055,13 @@ impl S3FlyDesktopApp {
                     .text_color(rgb(INK_MUTED))
                     .child(format!("SPACES ({})", sr.buckets.len())),
             );
+            child_index += 1;
             for (idx, b) in sr.buckets.iter().enumerate() {
                 let bname = b.name.clone();
+                let is_selected = flat_index == self.search_selected_index;
+                if is_selected && should_scroll {
+                    self.search_scroll_handle.scroll_to_item(child_index);
+                }
                 results = results.child(
                     div()
                         .id(SharedString::from(format!("sr-bkt-{idx}")))
@@ -3917,6 +4070,7 @@ impl S3FlyDesktopApp {
                         .px_3()
                         .py_2()
                         .rounded(px(9.0))
+                        .bg(rgba(if is_selected { TINT_BLUE_BG } else { 0 }))
                         .hover(|s| s.bg(rgba(TINT_BLUE_BG)))
                         .flex()
                         .flex_row()
@@ -3943,6 +4097,8 @@ impl S3FlyDesktopApp {
                             b.object_count
                         ))),
                 );
+                flat_index += 1;
+                child_index += 1;
             }
         }
 
@@ -3958,8 +4114,13 @@ impl S3FlyDesktopApp {
                     .text_color(rgb(INK_MUTED))
                     .child(format!("SWARM GROUPS ({})", sr.groups.len())),
             );
+            child_index += 1;
             for (idx, g) in sr.groups.iter().enumerate() {
                 let gid_hit = g.id.clone();
+                let is_selected = flat_index == self.search_selected_index;
+                if is_selected && should_scroll {
+                    self.search_scroll_handle.scroll_to_item(child_index);
+                }
                 results = results.child(
                     div()
                         .id(SharedString::from(format!("sr-grp-{idx}")))
@@ -3968,6 +4129,7 @@ impl S3FlyDesktopApp {
                         .px_3()
                         .py_2()
                         .rounded(px(9.0))
+                        .bg(rgba(if is_selected { TINT_GOLD_BG } else { 0 }))
                         .hover(|s| s.bg(rgba(TINT_GOLD_BG)))
                         .flex()
                         .flex_row()
@@ -3998,6 +4160,8 @@ impl S3FlyDesktopApp {
                             ACCENT_HONEY,
                         )),
                 );
+                flat_index += 1;
+                child_index += 1;
             }
         }
 
@@ -4101,7 +4265,7 @@ impl S3FlyDesktopApp {
                             .justify_between()
                             .text_xs()
                             .text_color(rgb(INK_MUTED))
-                            .child("Enter: open top match · Zero-knowledge peer vaults stay private")
+                            .child("↑↓ navigate · Enter: open selected match · Zero-knowledge peer vaults stay private")
                             .child("Cmd+K"),
                     ),
             )
@@ -4331,4 +4495,111 @@ fn main() {
         )
         .expect("failed to open S3-Fly GPUI window");
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file_hit(name: &str) -> SearchFileHit {
+        SearchFileHit {
+            bucket: "bucket".to_string(),
+            key: name.to_string(),
+            name: name.to_string(),
+            folder: String::new(),
+            size: 1,
+            visibility: StorageVisibility::Common,
+            storage_scope: StorageVisibility::Common,
+            uploaded_by_name: String::new(),
+            uploaded_from_device: String::new(),
+            created_at: chrono::Utc::now(),
+            score: 0,
+        }
+    }
+
+    fn folder_hit(name: &str) -> SearchFolderHit {
+        SearchFolderHit {
+            bucket: "bucket".to_string(),
+            prefix: name.to_string(),
+            name: name.to_string(),
+            file_count: 1,
+            visibility: StorageVisibility::Common,
+        }
+    }
+
+    fn bucket_hit(name: &str) -> SearchBucketHit {
+        SearchBucketHit {
+            name: name.to_string(),
+            visibility: StorageVisibility::Common,
+            object_count: 1,
+        }
+    }
+
+    fn group_hit(name: &str) -> SearchGroupHit {
+        SearchGroupHit {
+            id: format!("id-{name}"),
+            name: name.to_string(),
+            device_count: 1,
+            buckets: Vec::new(),
+        }
+    }
+
+    fn response() -> SearchResponse {
+        SearchResponse {
+            query: "demo".to_string(),
+            files: (0..13)
+                .map(|i| file_hit(&format!("file-{i}.txt")))
+                .collect(),
+            folders: (0..7).map(|i| folder_hit(&format!("folder-{i}"))).collect(),
+            buckets: vec![bucket_hit("space-a"), bucket_hit("space-b")],
+            groups: vec![group_hit("group-a")],
+        }
+    }
+
+    #[test]
+    fn search_rows_flatten_groups_in_display_order_within_render_limits() {
+        let rows = search_rows_for(&response(), false);
+        assert_eq!(rows.len(), 12 + 6 + 2 + 1);
+        assert!(matches!(rows[0], SearchRow::File(ref f) if f.name == "file-0.txt"));
+        assert!(matches!(rows[11], SearchRow::File(ref f) if f.name == "file-11.txt"));
+        assert!(matches!(rows[12], SearchRow::Folder(ref d) if d.name == "folder-0"));
+        assert!(matches!(rows[17], SearchRow::Folder(ref d) if d.name == "folder-5"));
+        assert!(matches!(rows[18], SearchRow::Bucket(ref b) if b.name == "space-a"));
+        assert!(matches!(rows[20], SearchRow::Group(ref g) if g.name == "group-a"));
+    }
+
+    #[test]
+    fn search_rows_hide_shard_files_in_everyday_mode() {
+        let mut resp = response();
+        resp.files.insert(0, file_hit("hidden.shard"));
+
+        let everyday = search_rows_for(&resp, true);
+        assert!(
+            everyday
+                .iter()
+                .all(|r| !matches!(r, SearchRow::File(f) if f.name == "hidden.shard"))
+        );
+        assert!(matches!(everyday[0], SearchRow::File(ref f) if f.name == "file-0.txt"));
+        assert_eq!(
+            everyday
+                .iter()
+                .filter(|r| matches!(r, SearchRow::File(_)))
+                .count(),
+            12
+        );
+
+        let tech = search_rows_for(&resp, false);
+        assert!(matches!(tech[0], SearchRow::File(ref f) if f.name == "hidden.shard"));
+    }
+
+    #[test]
+    fn clamped_search_index_stays_within_bounds() {
+        assert_eq!(clamped_search_index(0, -1, 3), 0);
+        assert_eq!(clamped_search_index(0, 1, 3), 1);
+        assert_eq!(clamped_search_index(2, 1, 3), 2);
+        // A stale index from a previous (longer) result list clamps back in.
+        assert_eq!(clamped_search_index(9, 1, 3), 2);
+        assert_eq!(clamped_search_index(9, 0, 0), 0);
+        assert_eq!(clamped_search_index(0, 1, 0), 0);
+    }
 }
