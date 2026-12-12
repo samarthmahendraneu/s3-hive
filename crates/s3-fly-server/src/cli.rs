@@ -123,6 +123,54 @@ fn env_str(key: &str) -> Option<String> {
     std::env::var(key).ok().filter(|s| !s.trim().is_empty())
 }
 
+/// Parse a `--sync-folder` spec (`local_path:bucket[:scope[:prefix]]`).
+///
+/// Handles Windows drive-letter prefixes (`C:\...` or `C:/...`) so the drive
+/// letter stays with the local path instead of being split off as a bucket.
+/// Extended-length/device prefixes (`\\?\C:\...`, `\\.\C:\...`, and the
+/// forward-slash forms) carry a drive colon of their own and are split off
+/// the same way; plain UNC paths contain no colon before the bucket
+/// separator, so they need no special handling. Drive-relative paths
+/// (`C:folder`) are intentionally unsupported: without a separator after
+/// the colon there is no way to tell the drive colon from the bucket
+/// separator in this format — use the `C:\` or `C:/` form.
+/// Returns `None` when no bucket field is present, or the path/bucket
+/// field is empty (a typo must not silently slugify to a default bucket).
+fn parse_sync_folder_spec(
+    spec: &str,
+) -> Option<(PathBuf, String, StorageVisibility, String)> {
+    let spec = spec.trim();
+    let (drive_prefix, rest) = match spec.as_bytes() {
+        // `\\?\C:\...`, `\\.\C:\...`, `//?/C:/...`, `//./C:/...`
+        [b'\\' | b'/', b'\\' | b'/', b'?' | b'.', b'\\' | b'/', drive, b':', sep, ..]
+            if drive.is_ascii_alphabetic() && (*sep == b'\\' || *sep == b'/') =>
+        {
+            (&spec[..6], &spec[6..])
+        }
+        [drive, b':', sep, ..]
+            if drive.is_ascii_alphabetic() && (*sep == b'\\' || *sep == b'/') =>
+        {
+            (&spec[..2], &spec[2..])
+        }
+        _ => ("", spec),
+    };
+    let parts: Vec<&str> = rest.split(':').map(str::trim).collect();
+    if parts.len() < 2 {
+        return None;
+    }
+    if parts[0].is_empty() || parts[1].is_empty() {
+        return None;
+    }
+    let local_path = PathBuf::from(format!("{drive_prefix}{}", parts[0]));
+    let bucket = s3_fly_core::slugify_bucket(parts[1]);
+    let scope = parts
+        .get(2)
+        .and_then(|s| StorageVisibility::from_str_loose(s))
+        .unwrap_or(StorageVisibility::Common);
+    let prefix = parts.get(3).map(|s| (*s).to_string()).unwrap_or_default();
+    Some((local_path, bucket, scope, prefix))
+}
+
 /// Run the S3-Hive server CLI under the given binary name (`s3-hive` or `s3-fly-node`).
 pub async fn run_cli(bin_name: &'static str) -> Result<()> {
     tracing_subscriber::fmt()
@@ -378,28 +426,20 @@ pub async fn run_cli(bin_name: &'static str) -> Result<()> {
     }
 
     for spec in &sync_folders {
-        let parts: Vec<&str> = spec.split(':').map(str::trim).collect();
-        if parts.len() >= 2 {
-            let local_path = PathBuf::from(parts[0]);
-            let bucket = s3_fly_core::slugify_bucket(parts[1]);
-            let scope = parts
-                .get(2)
-                .and_then(|s| StorageVisibility::from_str_loose(s))
-                .unwrap_or(StorageVisibility::Common);
-            let prefix = parts.get(3).map(|s| (*s).to_string()).unwrap_or_default();
-            match hive.folder_sync.add_rule(local_path, bucket, prefix, scope) {
-                Ok(rule) => tracing::info!(
-                    "Registered bidirectional sync folder '{}' <-> bucket '{}' ({:?})",
-                    rule.local_path.display(),
-                    rule.bucket,
-                    rule.scope
-                ),
-                Err(e) => tracing::error!("Failed to register sync folder '{spec}': {e}"),
-            }
-        } else {
+        let Some((local_path, bucket, scope, prefix)) = parse_sync_folder_spec(spec) else {
             tracing::warn!(
                 "Ignoring malformed --sync-folder '{spec}' (expected local_path:bucket[:scope[:prefix]])"
             );
+            continue;
+        };
+        match hive.folder_sync.add_rule(local_path, bucket, prefix, scope) {
+            Ok(rule) => tracing::info!(
+                "Registered bidirectional sync folder '{}' <-> bucket '{}' ({:?})",
+                rule.local_path.display(),
+                rule.bucket,
+                rule.scope
+            ),
+            Err(e) => tracing::error!("Failed to register sync folder '{spec}': {e}"),
         }
     }
 
@@ -437,4 +477,119 @@ pub async fn run_cli(bin_name: &'static str) -> Result<()> {
     )
     .await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sync_folder_parser_preserves_windows_drive_letter() {
+        let (path, bucket, scope, prefix) =
+            parse_sync_folder_spec(r"C:\HiveDemo:demo-bucket:common").unwrap();
+        assert_eq!(path, PathBuf::from(r"C:\HiveDemo"));
+        assert_eq!(bucket, "demo-bucket");
+        assert_eq!(scope, StorageVisibility::Common);
+        assert_eq!(prefix, "");
+
+        let (path, bucket, scope, prefix) =
+            parse_sync_folder_spec("C:/HiveDemo:demo-bucket:private_vault:docs/incoming").unwrap();
+        assert_eq!(path, PathBuf::from("C:/HiveDemo"));
+        assert_eq!(bucket, "demo-bucket");
+        assert_eq!(scope, StorageVisibility::PrivateVault);
+        assert_eq!(prefix, "docs/incoming");
+    }
+
+    #[test]
+    fn sync_folder_parser_preserves_extended_length_and_unc_prefixes() {
+        let (path, bucket, _, _) =
+            parse_sync_folder_spec(r"\\?\C:\HiveDemo:demo-bucket:common").unwrap();
+        assert_eq!(path, PathBuf::from(r"\\?\C:\HiveDemo"));
+        assert_eq!(bucket, "demo-bucket");
+
+        let (path, bucket, _, _) =
+            parse_sync_folder_spec(r"\\.\C:\HiveDemo:demo-bucket").unwrap();
+        assert_eq!(path, PathBuf::from(r"\\.\C:\HiveDemo"));
+        assert_eq!(bucket, "demo-bucket");
+
+        let (path, bucket, _, _) =
+            parse_sync_folder_spec("//?/C:/HiveDemo:demo-bucket").unwrap();
+        assert_eq!(path, PathBuf::from("//?/C:/HiveDemo"));
+        assert_eq!(bucket, "demo-bucket");
+
+        // Plain and extended UNC paths have no colon before the bucket
+        // separator, so the plain split already keeps them whole.
+        let (path, bucket, _, _) =
+            parse_sync_folder_spec(r"\\server\share\HiveDemo:demo-bucket").unwrap();
+        assert_eq!(path, PathBuf::from(r"\\server\share\HiveDemo"));
+        assert_eq!(bucket, "demo-bucket");
+
+        let (path, bucket, _, _) =
+            parse_sync_folder_spec(r"\\?\UNC\server\share\HiveDemo:demo-bucket").unwrap();
+        assert_eq!(path, PathBuf::from(r"\\?\UNC\server\share\HiveDemo"));
+        assert_eq!(bucket, "demo-bucket");
+
+        // Lowercase drive letters are preserved as written.
+        let (path, bucket, _, _) = parse_sync_folder_spec(r"c:\HiveDemo:demo-bucket").unwrap();
+        assert_eq!(path, PathBuf::from(r"c:\HiveDemo"));
+        assert_eq!(bucket, "demo-bucket");
+    }
+
+    #[test]
+    fn sync_folder_parser_keeps_spaces_in_path() {
+        let (path, bucket, scope, prefix) =
+            parse_sync_folder_spec(r"C:\My Hive Demo:demo-bucket:local_only:my docs").unwrap();
+        assert_eq!(path, PathBuf::from(r"C:\My Hive Demo"));
+        assert_eq!(bucket, "demo-bucket");
+        assert_eq!(scope, StorageVisibility::LocalOnly);
+        assert_eq!(prefix, "my docs");
+
+        let (path, bucket, scope, prefix) = parse_sync_folder_spec("/home/user/My Hive:demo-bucket")
+            .unwrap();
+        assert_eq!(path, PathBuf::from("/home/user/My Hive"));
+        assert_eq!(bucket, "demo-bucket");
+        assert_eq!(scope, StorageVisibility::Common);
+        assert_eq!(prefix, "");
+    }
+
+    #[test]
+    fn sync_folder_parser_keeps_existing_unix_and_relative_rules() {
+        let (path, bucket, scope, prefix) =
+            parse_sync_folder_spec("/home/user/Documents/FamilySync:family-cloud:common").unwrap();
+        assert_eq!(path, PathBuf::from("/home/user/Documents/FamilySync"));
+        assert_eq!(bucket, "family-cloud");
+        assert_eq!(scope, StorageVisibility::Common);
+        assert_eq!(prefix, "");
+
+        let (path, bucket, scope, prefix) =
+            parse_sync_folder_spec("sync/incoming:demo-bucket:private_vault:photos/2026").unwrap();
+        assert_eq!(path, PathBuf::from("sync/incoming"));
+        assert_eq!(bucket, "demo-bucket");
+        assert_eq!(scope, StorageVisibility::PrivateVault);
+        assert_eq!(prefix, "photos/2026");
+
+        let (path, bucket, scope, prefix) = parse_sync_folder_spec("data:demo-bucket").unwrap();
+        assert_eq!(path, PathBuf::from("data"));
+        assert_eq!(bucket, "demo-bucket");
+        assert_eq!(scope, StorageVisibility::Common);
+        assert_eq!(prefix, "");
+    }
+
+    #[test]
+    fn sync_folder_parser_rejects_specs_without_a_bucket() {
+        assert!(parse_sync_folder_spec("only-a-path").is_none());
+        assert!(parse_sync_folder_spec(r"C:\HiveDemo").is_none());
+        assert!(parse_sync_folder_spec("").is_none());
+    }
+
+    #[test]
+    fn sync_folder_parser_rejects_empty_path_or_bucket() {
+        // Empty bucket must not silently slugify to the "hive-grp" default.
+        assert!(parse_sync_folder_spec(r"C:\HiveDemo:").is_none());
+        assert!(parse_sync_folder_spec("C:").is_none());
+        assert!(parse_sync_folder_spec("/data/:").is_none());
+        // Empty path likewise.
+        assert!(parse_sync_folder_spec(":demo-bucket").is_none());
+        assert!(parse_sync_folder_spec(":").is_none());
+    }
 }

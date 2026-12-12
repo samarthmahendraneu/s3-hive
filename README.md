@@ -370,6 +370,18 @@ s3-hive \
   --sync-folder "$HOME/Documents/FamilySync:family-cloud:common"
 ```
 
+On Windows, the drive-letter colon stays part of the local path:
+
+```powershell
+# Windows PowerShell: disposable sample folder + sync rule
+New-Item -ItemType Directory -Force -Path C:\HiveDemo | Out-Null
+cargo run --locked -p s3-fly-server -- `
+  --node-id windows-01 `
+  --bind 127.0.0.1:9000 `
+  --data-dir .\.s3-fly-data `
+  --sync-folder "C:\HiveDemo:demo-bucket:common"
+```
+
 ---
 
 ## 224-Node Deterministic Simulation Lab (`s3-fly-sim`)
