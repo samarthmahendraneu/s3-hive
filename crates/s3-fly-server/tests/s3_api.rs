@@ -249,6 +249,52 @@ async fn full_s3_api_multipart_presign_and_chaos_healing_over_http() {
 }
 
 #[tokio::test]
+async fn get_object_suffix_and_open_ended_ranges_return_206_with_exact_headers() {
+    let (base, dir) = spawn_test_server(9, "bee-range-01").await;
+    let client = Client::new();
+
+    const BODY: &str = "Hello S3-Fly Eleven Nines World!";
+    assert_eq!(BODY.len(), 32);
+
+    let put_bucket = client.put(format!("{base}/ranges")).send().await.unwrap();
+    assert_eq!(put_bucket.status(), 200);
+    let put = client
+        .put(format!("{base}/ranges/body.txt"))
+        .body(BODY)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put.status(), 200);
+
+    // Suffix range: last 4 bytes. Open-ended range: offset 6 to end of object.
+    for (range, expected_body, expected_range) in [
+        ("bytes=-4", "rld!", "bytes 28-31/32"),
+        ("bytes=6-", "S3-Fly Eleven Nines World!", "bytes 6-31/32"),
+    ] {
+        let resp = client
+            .get(format!("{base}/ranges/body.txt"))
+            .header("range", range)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), 206, "range {range}");
+        assert_eq!(
+            resp.headers().get("content-range").unwrap(),
+            expected_range,
+            "range {range}"
+        );
+        assert_eq!(
+            resp.headers().get("content-length").unwrap(),
+            expected_body.len().to_string().as_str(),
+            "range {range}"
+        );
+        assert_eq!(resp.text().await.unwrap(), expected_body, "range {range}");
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
 async fn bittorrent_style_group_magnet_join_metadata_torrent_and_cross_device_sync() {
     // Device A (MacBook) creates a private group and uploads an encrypted RS(6,4) file
     let (dev_a, dir_a) = spawn_test_server(9, "device-macbook-a").await;
