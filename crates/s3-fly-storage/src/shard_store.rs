@@ -354,6 +354,55 @@ mod tests {
     }
 
     #[test]
+    fn reopened_store_recovers_shard_count_and_bytes_from_disk() {
+        let dir = std::env::temp_dir().join(format!("s3-fly-shard-reopen-{}", Uuid::new_v4()));
+        let first = vec![0xA1u8; 1024];
+        let second = b"second shard payload: reopen me".to_vec();
+        let first_hash = blake3_hex(&first);
+        let second_hash = blake3_hex(&second);
+        assert_ne!(first_hash, second_hash);
+        let expected_bytes = (first.len() + second.len()) as u64;
+
+        {
+            let store = DiskShardStore::open(&dir).unwrap();
+            store.put_shard(&first_hash, &first).unwrap();
+            store.put_shard(&second_hash, &second).unwrap();
+            let stats = store.stats().unwrap();
+            assert_eq!(stats.shard_count, 2);
+            assert_eq!(stats.total_bytes, expected_bytes);
+        }
+
+        // Reopening rescans the persisted files to seed the cached totals.
+        let reopened = DiskShardStore::open(&dir).unwrap();
+        let stats = reopened.stats().unwrap();
+        assert_eq!(stats.shard_count, 2, "reopen must count shards on disk");
+        assert_eq!(
+            stats.total_bytes, expected_bytes,
+            "reopen byte total must match the files on disk"
+        );
+        assert_eq!(
+            reopened.get_shard_verified(&first_hash).unwrap().unwrap(),
+            first
+        );
+        assert_eq!(
+            reopened.get_shard_verified(&second_hash).unwrap().unwrap(),
+            second
+        );
+
+        // Writing the same shard again is a no-op: neither total increases.
+        reopened.put_shard(&first_hash, &first).unwrap();
+        let stats = reopened.stats().unwrap();
+        assert_eq!(stats.shard_count, 2);
+        assert_eq!(stats.total_bytes, expected_bytes);
+        assert_eq!(
+            reopened.get_shard_verified(&first_hash).unwrap().unwrap(),
+            first
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn quota_enforcement_and_orphan_shard_gc() {
         let dir = std::env::temp_dir().join(format!("s3-fly-quota-gc-{}", Uuid::new_v4()));
         let store = DiskShardStore::open(&dir).unwrap();
