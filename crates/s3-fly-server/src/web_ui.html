@@ -354,7 +354,8 @@
   .ev-word-num { color: var(--ink-3); font-variant-numeric: tabular-nums; font-size: 11px; min-width: 18px; }
   .ev-float-toast {
     position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%) translateY(14px);
-    padding: 8px 16px; border-radius: var(--radius-control); background: #181a20; color: #f5f7fa;
+    max-width: min(560px, calc(100vw - 24px)); text-align: center; line-height: 1.4; word-break: break-word;
+    padding: 9px 16px; border-radius: var(--radius-control); background: #181a20; color: #f5f7fa;
     border: 1px solid rgba(255,255,255,0.12);
     font-size: 12.5px; font-weight: 500; box-shadow: 0 12px 32px rgba(0,0,0,0.28);
     opacity: 0; pointer-events: none; transition: opacity 0.18s, transform 0.18s; z-index: 200;
@@ -562,6 +563,7 @@
     .nav-pill { display: none; }
     .statusbar { display: none; }
     .mobile-nav { display: flex; }
+    .ev-float-toast { bottom: calc(74px + env(safe-area-inset-bottom)); }
     .stage { padding: 14px 14px 26px; }
     #top-sync-btn { display: none; }
     .ev-drop, .dropzone { flex-direction: column; align-items: stretch; gap: 10px; }
@@ -921,20 +923,87 @@ function apiHeaders(extra = {}) {
   if (S.passId) h['X-S3Fly-Pass'] = S.passId;
   return h;
 }
+function extractErrorMessage(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text) return '';
+  if (text.startsWith('{') || text.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(text);
+      const msg = parsed && (parsed.error || parsed.message || parsed.detail);
+      if (typeof msg === 'string' && msg.trim()) return msg.trim();
+    } catch (_) {}
+  }
+  if (text.startsWith('<')) {
+    const msgMatch = text.match(/<Message>([\s\S]*?)<\/Message>/i);
+    const codeMatch = text.match(/<Code>([\s\S]*?)<\/Code>/i);
+    if (msgMatch && msgMatch[1].trim()) {
+      return codeMatch && codeMatch[1].trim()
+        ? `${codeMatch[1].trim()}: ${msgMatch[1].trim()}`
+        : msgMatch[1].trim();
+    }
+  }
+  return text.length > 180 ? text.slice(0, 177) + '...' : text;
+}
+
+function formatApiError(status, rawText) {
+  const detail = extractErrorMessage(rawText);
+  const lower = detail.toLowerCase();
+  if (status === 0 || lower.includes('failed to fetch') || lower.includes('networkerror') || lower === 'network error') {
+    return 'Cannot reach S3-Hive node — check that s3-hive is running and your device is on the same Wi-Fi/LAN.';
+  }
+  if (status === 401) {
+    return 'Session locked — enter the Web UI passcode to continue.';
+  }
+  if (lower.includes('ransomware') || lower.includes('delete storm')) {
+    return (detail || 'Delete-storm protection triggered') + ' — open the Safety tab to inspect WORM snapshots.';
+  }
+  if (status === 413 || status === 507 || lower.includes('quota') || lower.includes('no space')) {
+    return (detail || 'Storage quota reached') + ' — free space, increase --storage-quota-mb, or add another Hive device.';
+  }
+  if (status === 503 || lower.includes('quorum') || lower.includes('not enough peers') || lower.includes('insufficient')) {
+    return (detail || 'Hive quorum unavailable') + ' — verify enough peer devices or a Cloud Witness are online.';
+  }
+  if (status === 403) {
+    return detail
+      ? `${detail} — check Guest Pass permissions or unlock your Private Vault.`
+      : 'Permission denied — check Guest Pass permissions or unlock your Private Vault.';
+  }
+  if (status === 404) {
+    return detail
+      ? `${detail} — refresh in case this item was moved or deleted on another device.`
+      : 'Item not found — refresh in case it was moved or deleted on another device.';
+  }
+  if (status === 409 || status === 412) {
+    return (detail || 'Conflict or precondition failed') + ' — refresh and retry.';
+  }
+  if (detail) return detail;
+  return status ? `Request failed (HTTP ${status}) — verify node health and retry.` : 'Unexpected error — retry or check node logs.';
+}
+
 async function apiGet(url) {
-  const r = await fetch(url, { headers: apiHeaders() });
+  let r;
+  try {
+    r = await fetch(url, { headers: apiHeaders() });
+  } catch (e) {
+    throw new Error(formatApiError(0, e && e.message));
+  }
   if (r.status === 401) { showLockModal(); throw new Error('Locked'); }
-  if (!r.ok) throw new Error(await r.text());
+  if (!r.ok) throw new Error(formatApiError(r.status, await r.text()));
   return r.json();
 }
 async function apiPost(url, body = {}) {
-  const r = await fetch(url, {
-    method: 'POST',
-    headers: apiHeaders({ 'Content-Type': 'application/json' }),
-    body: JSON.stringify(body),
-  });
+  let r;
+  try {
+    r = await fetch(url, {
+      method: 'POST',
+      headers: apiHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify(body),
+    });
+  } catch (e) {
+    throw new Error(formatApiError(0, e && e.message));
+  }
   if (r.status === 401) { showLockModal(); throw new Error('Locked'); }
-  if (!r.ok) throw new Error(await r.text());
+  if (!r.ok) throw new Error(formatApiError(r.status, await r.text()));
   return r.json();
 }
 
@@ -945,10 +1014,12 @@ function toast(msg, err = false) {
   if (!err) S.burst = 1.0;
   const ft = document.getElementById('ev-float-toast');
   if (ft) {
+    ft.setAttribute('role', err ? 'alert' : 'status');
+    ft.setAttribute('aria-live', err ? 'assertive' : 'polite');
     ft.textContent = msg;
     ft.className = 'ev-float-toast show' + (err ? ' err' : '');
     clearTimeout(floatToastTimer);
-    floatToastTimer = setTimeout(() => ft.classList.remove('show'), 2800);
+    floatToastTimer = setTimeout(() => ft.classList.remove('show'), err ? 5500 : 2800);
   }
 }
 
@@ -1074,19 +1145,25 @@ function closeModals() {
 
 async function submitUnlock() {
   const code = document.getElementById('lock-passcode').value;
-  const r = await fetch('/_fly/ui/auth/login', {
-    method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ passcode: code })
-  });
-  const data = await r.json();
-  if (data.ok) {
-    S.token = data.token;
-    localStorage.setItem('s3fly_token', data.token);
-    document.getElementById('modal-lock').classList.remove('open');
-    await refreshAll();
-    toast('S3-Hive unlocked');
-  } else {
-    const el = document.getElementById('lock-err');
-    el.textContent = data.error || 'Wrong passcode';
+  const el = document.getElementById('lock-err');
+  if (el) el.style.display = 'none';
+  try {
+    const r = await fetch('/_fly/ui/auth/login', {
+      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ passcode: code })
+    });
+    const data = await r.json().catch(() => ({ ok: false, error: formatApiError(r.status, '') }));
+    if (data.ok) {
+      S.token = data.token;
+      localStorage.setItem('s3fly_token', data.token);
+      document.getElementById('modal-lock').classList.remove('open');
+      await refreshAll();
+      toast('S3-Hive unlocked');
+    } else {
+      el.textContent = data.error || 'Wrong passcode — check the host Desktop Settings or --web-passcode value.';
+      el.style.display = 'block';
+    }
+  } catch (e) {
+    el.textContent = formatApiError(0, e && e.message);
     el.style.display = 'block';
   }
 }
@@ -1492,14 +1569,22 @@ async function selectBucket(name, prefix = '') {
   const gid = groupIdForBucket(name);
   if (gid) S.selectedTopologyGroupId = gid;
   S.selectedFile = null; S.preview = null;
-  S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(name)}?prefix=${encodeURIComponent(prefix)}&scope=${encodeURIComponent(S.scope)}`);
-  renderChrome(); renderStage(false);
+  try {
+    S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(name)}?prefix=${encodeURIComponent(prefix)}&scope=${encodeURIComponent(S.scope)}`);
+    renderChrome(); renderStage(false);
+  } catch (e) {
+    if (String(e).indexOf('Locked') === -1) toast('Failed to open space: ' + e.message, true);
+  }
 }
 
 async function openFolder(prefix) {
   S.prefix = prefix; S.selectedFile = null; S.preview = null;
-  S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(S.bucket)}?prefix=${encodeURIComponent(prefix)}&scope=${encodeURIComponent(S.scope)}`);
-  renderStage(false);
+  try {
+    S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(S.bucket)}?prefix=${encodeURIComponent(prefix)}&scope=${encodeURIComponent(S.scope)}`);
+    renderStage(false);
+  } catch (e) {
+    if (String(e).indexOf('Locked') === -1) toast('Failed to open folder: ' + e.message, true);
+  }
 }
 
 async function selectFile(key) {
@@ -1510,7 +1595,7 @@ async function selectFile(key) {
     S.preview = await apiGet(`/_fly/preview/${encodeURIComponent(S.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`);
     renderStage(false);
   } catch (e) {
-    toast('Preview failed: ' + e.message, true);
+    if (String(e).indexOf('Locked') === -1) toast('Preview failed: ' + e.message, true);
   }
 }
 
@@ -1519,9 +1604,13 @@ async function promptNewFolder() {
   const name = prompt('New folder name (inside ' + (S.prefix || S.bucket) + ' · ' + S.scope.replace('_',' ') + '):');
   if (!name || !name.trim()) return;
   const full = (S.prefix ? S.prefix : '') + name.trim();
-  await apiPost(`/_fly/folders/${encodeURIComponent(S.bucket)}`, { path: full, scope: S.scope });
-  toast(`Created folder '${full}/' in ${S.scope.replace('_',' ')}`);
-  await refreshAll(false);
+  try {
+    await apiPost(`/_fly/folders/${encodeURIComponent(S.bucket)}`, { path: full, scope: S.scope });
+    toast(`Created folder '${full}/' in ${S.scope.replace('_',' ')}`);
+    await refreshAll(false);
+  } catch (e) {
+    if (String(e).indexOf('Locked') === -1) toast('Create folder failed: ' + e.message, true);
+  }
 }
 
 async function uploadFileList(files) {
@@ -1552,8 +1641,12 @@ async function uploadFileList(files) {
             if (lbl) lbl.textContent = S.uploadPct + '%';
           }
         };
-        xhr.onload = () => xhr.status < 300 ? resolve() : reject(new Error('HTTP ' + xhr.status + ': ' + xhr.responseText));
-        xhr.onerror = () => reject(new Error('Network error'));
+        xhr.onload = () => {
+          if (xhr.status < 300) return resolve();
+          if (xhr.status === 401) showLockModal();
+          reject(new Error(formatApiError(xhr.status, xhr.responseText)));
+        };
+        xhr.onerror = () => reject(new Error(formatApiError(0, 'Network error')));
         xhr.send(f);
       });
       const laneName = S.scope === 'private_vault' ? 'Private Vault (Only You)' : S.scope === 'local_only' ? 'Local Only (This Mac)' : 'Common (Group Shared)';
@@ -1613,12 +1706,18 @@ function formatPeerTransport(d) {
 async function deleteObject(bucket, key) {
   if (isPollinator()) return toast('Pollinator visitors cannot delete hive files', true);
   if (!confirm(`Delete '${key}' from '${bucket}'?`)) return;
-  await fetch(`/_fly/objects/${encodeURIComponent(bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`, {
-    method: 'DELETE', headers: apiHeaders()
-  });
-  if (S.selectedFile === key) { S.selectedFile = null; S.preview = null; }
-  toast(`Deleted '${key}'`);
-  await refreshAll(false);
+  try {
+    const r = await fetch(`/_fly/objects/${encodeURIComponent(bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`, {
+      method: 'DELETE', headers: apiHeaders()
+    });
+    if (r.status === 401) { showLockModal(); toast(formatApiError(401, ''), true); return; }
+    if (!r.ok) { toast('Delete failed: ' + formatApiError(r.status, await r.text()), true); return; }
+    if (S.selectedFile === key) { S.selectedFile = null; S.preview = null; }
+    toast(`Deleted '${key}'`);
+    await refreshAll(false);
+  } catch (e) {
+    toast('Delete failed: ' + formatApiError(0, e && e.message), true);
+  }
 }
 
 /* ZERO-FLICKER Canvas Mount: keeps ONE live GPU canvas element across all refreshes! */

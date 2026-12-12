@@ -6,7 +6,7 @@ This living roadmap tracks upcoming engineering, UI/UX, packaging, and community
 - **Core & Storage Engine**: `RS(6,4)` + LRC erasure coding, BLAKE3 integrity + healing, `AES-256-GCM` + Argon2id Private Vault, Shamir `(t, n)` recovery, `redb` + HLC CRDT metadata, WORM snapshots, and FastCDC vault dedup.
 - **Swarm & Immune**: `iroh 1.6` QUIC P2P (`s3-hive/p2p/2`), LAN UDP discovery, `PeerBackend::S3Witness` (R2/B2/S3), 3-way BLAKE3 folder sync, Byzantine peer quarantine, and ransomware delete-storm shield.
 - **Surfaces**: `s3-hive` CLI, Axum S3 XML REST API + Web PWA (`/ui`), pure-Rust GPUI desktop app (`s3-fly-desktop`), Android (Kotlin/Compose), iOS (SwiftUI/XCFramework), and GitHub Pages site (`docs/`).
-- **CI & Verification**: 87 Rust unit/HTTP integration tests (`pull-request.yml` + desktop contrast test), external `aws`/`rclone`/`restic` S3 compat CI (`s3-compat.yml`), 224-node deterministic sim (`s3-fly-sim`), and 5-container Docker chaos (`scripts/docker_e2e_test.py`).
+- **CI & Verification**: 91 Rust unit/HTTP integration tests (`pull-request.yml` + desktop contrast test), zero-sorry Lean 4 formal proofs (`formal/` for HLC CRDT, Causal GC/WORM, LRC/GF(2^8), and Quorum consensus), external `aws`/`rclone`/`restic` S3 compat CI (`s3-compat.yml`), 224-node deterministic sim (`s3-fly-sim`), and 5-container Docker chaos (`scripts/docker_e2e_test.py`).
 
 ---
 
@@ -25,9 +25,9 @@ This living roadmap tracks upcoming engineering, UI/UX, packaging, and community
 
 ### 3. S3 Compatibility & Storage Hardening
 - [x] Expand S3 edge-case handling & test coverage in `crates/s3-fly-core/src/crypto.rs`, `crates/s3-fly-server/src/router.rs`, and `crates/s3-fly-server/tests/s3_api.rs` (RFC 9110 `If-Match`/`If-None-Match`/`If-Modified-Since`/`If-Unmodified-Since` on `GET`/`HEAD` in O(1), conditional `PUT` writes, `If-Range`, `416` with `Content-Range: bytes */<size>`, multipart `ListParts`/`AbortMultipartUpload`, and presigned URL `X-Amz-Expires`/scope/method edge cases).
-- [ ] Extend conditional headers to `CopyObject` (`x-amz-copy-source-if-match`, `x-amz-copy-source-if-none-match`) and add `ListMultipartUploads` (`GET /{bucket}?uploads`).
+- [ ] Extend conditional headers to `CopyObject` (`x-amz-copy-source-if-match`, `x-amz-copy-source-if-none-match`) and add `ListMultipartUploads` (`GET /{bucket}?uploads`) *(implemented on open branch `auto/2026-12-11-s3-copy-multipart-compat`, pending merge)*.
 - [ ] Benchmark and profile `s3-fly-swarm` hedged read cancellation and `LRC` single-shard repair under churn.
-- [ ] Audit error messages in CLI (`crates/s3-fly-server/src/cli.rs`) and Web UI for actionable troubleshooting hints.
+- [x] Audit error messages in CLI (`crates/s3-fly-server/src/cli.rs`, `web_auth.rs`) and Web UI (`crates/s3-fly-server/src/web_ui.html`) for actionable troubleshooting hints: redacted `--s3-witness` credentials from logs, added strict env/flag validation and Windows drive-letter `--sync-folder` parsing, added actionable bind/boot/magnet/security hints, wired JSON/XML/network/status-aware `formatApiError` in Web UI, fixed unchecked `deleteObject`/upload-`401`/unlock errors, and raised mobile-safe error toast timing & ARIA alert semantics.
 
 ### 4. Contributor Onboarding & Community Growth
 - [ ] Curate a `Good First Issues` section in `CONTRIBUTING.md` covering isolated improvements in `s3-fly-core`, `web_ui.html`, `docs/recipes/`, and `scripts/` (`.github/ISSUE_TEMPLATE/` already has `bug-report.yml` and `feature-request.yml`).

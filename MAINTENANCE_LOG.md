@@ -4,6 +4,32 @@ Automated maintenance entries for `samarthmahendraneu/s3-hive`.
 
 ---
 
+## 2026-12-12 — CLI & Web UI Actionable Error Hints, Witness Credential Redaction, and Input Validation
+- **Branch**: `auto/2026-12-12-cli-webui-error-hints`
+- **Summary**:
+  - **CLI Security Redaction & Validation (`crates/s3-fly-server/src/cli.rs`)**:
+    - Fixed credential leakage in `--s3-witness` / `S3_HIVE_S3_WITNESS` error and warning logs via `redact_s3_witness_spec`, ensuring `access_key` and `secret_key` are always masked (`***`) even on malformed specs or failed attachment attempts.
+    - Replaced silent `.parse().ok()` drops on numeric and boolean environment variables (`S3_HIVE_VIRTUAL_PEERS`, `S3_HIVE_DEVICE_AGE`, `S3_HIVE_ERASURE_DATA`, `S3_HIVE_ERASURE_PARITY`, `S3_HIVE_QUOTA_MB`, `S3_HIVE_STRIPE_SIZE_KB`, `S3_HIVE_REPAIR_BUDGET_MBPS`, `S3_HIVE_DISABLE_IROH`, `S3_HIVE_ALLOW_UNAUTHENTICATED_S3`, `S3_HIVE_REQUIRE_S3_AUTH`) with fail-fast validation naming the env var, invalid value, and expected format.
+    - Added validated parsers with actionable hints for `--erasure-data`/`--erasure-parity` (rejecting half-specified overrides, zero shards, or `k+m > 255`), `--device-class`, `--peers`, `--advertise-addr`, `--join`, `--s3-witness`, and `--sync-folder` (including Windows drive-letter preservation such as `C:\Users\alice\Photos:photos:private_vault:2026/`).
+    - Added `format_boot_error`, `format_bind_error`, and `format_magnet_error` to diagnose `redb` database locks, read-only/full data directories, `AddrInUse`/`PermissionDenied`/`AddrNotAvailable`/`InvalidInput` socket failures, and malformed `s3fly://join?...` links with concrete remediation commands.
+    - Added 4 unit tests in `cli::tests` covering witness redaction, POSIX/Windows sync-folder parsing, env/erasure validation, and startup error hints.
+  - **Network-Bind Security Hints (`crates/s3-fly-server/src/web_auth.rs`)**:
+    - Enriched `resolve_server_security_config` refusal messages with copy-pasteable flag/env hints (`--bind 127.0.0.1:9000` for local dev vs. unique `openssl rand -hex` credentials for LAN/Docker).
+  - **Web PWA Error UX & Bug Fixes (`crates/s3-fly-server/src/web_ui.html`)**:
+    - Added `extractErrorMessage` and `formatApiError` to parse JSON/S3 XML errors cleanly and provide actionable troubleshooting hints for offline/LAN reachability, `401` passcode locks, `403` Guest Pass / Private Vault permissions, `404` stale items, `409`/`412` conflicts, `413`/`507` storage quotas, `503` quorum loss, and ransomware delete-storm alerts.
+    - Fixed an unchecked `fetch(..., { method: 'DELETE' })` bug in `deleteObject` (which previously displayed a green `"Deleted"` toast even on HTTP errors), added `401` lock-modal handling on `XMLHttpRequest` uploads, and wrapped `submitUnlock`, `selectBucket`, `openFolder`, and `promptNewFolder` in structured error handling.
+    - Upgraded `.ev-float-toast` with responsive wrapping (`max-width: min(560px, calc(100vw - 24px))`), mobile PWA bottom-nav clearance (`bottom: calc(74px + env(safe-area-inset-bottom))`), `role="alert"` / `aria-live="assertive"` for errors, and a `5500ms` readable timeout on error hints.
+- **Verification**:
+  - `cargo test --locked -p s3-fly-core -p s3-fly-storage -p s3-fly-immune -p s3-fly-cortex -p s3-fly-swarm -p s3-fly-sim -p s3-hive -p s3-fly-server --lib`: **77 passed, 0 failed** (`core` 31, `cortex` 2, `immune` 2, `server` lib 13, `sim` 1, `storage` 11, `swarm` 17, `s3-hive` 0).
+  - `cargo test --locked -p s3-fly-server --test s3_api`: **11 passed, 0 failed** (local loopback HTTP integration suite).
+  - `cargo test --locked -p s3-fly-android -p s3-fly-ios`: **2 passed, 0 failed**.
+  - `cargo check --locked -p s3-fly-desktop` & `cargo clippy --locked -p s3-fly-server --no-deps --tests`: **passed (0 errors, 0 warnings)**.
+  - Web UI embedded JS syntax (`node --check`) & `formatApiError` unit assertions: **passed**.
+- **Next Priority**:
+  - Curate a concrete `Good First Issues` section in `CONTRIBUTING.md`, or audit `crates.io` publish readiness (`cargo publish --dry-run`) and CI `clippy`/`rustfmt` hygiene.
+
+---
+
 ## 2026-12-09 — GPUI Desktop UI Audit, Contrast Fixes, Global Transfer Dock & Zero-Warning Cleanup
 - **Branch**: `auto/2026-12-09-desktop-ui-contrast-transfer-polish`
 - **Summary**:

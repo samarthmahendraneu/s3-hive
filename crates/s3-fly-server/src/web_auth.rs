@@ -67,37 +67,40 @@ pub fn resolve_server_security_config(
         if !require_s3_auth {
             return Err(format!(
                 "refusing to bind network-facing address '{bind}' with S3 authentication disabled; \
-                 enable S3 SigV4 auth or bind to 127.0.0.1"
+                 remove --allow-unauthenticated-s3 / S3_HIVE_ALLOW_UNAUTHENTICATED_S3 (enable S3 SigV4 auth), \
+                 or bind to 127.0.0.1:9000 for local-only testing"
             ));
         }
         let access_key = explicit_access_key.ok_or_else(|| {
             format!(
                 "refusing to bind network-facing address '{bind}' without explicit S3 credentials; \
-                 set --access-key / S3_HIVE_ACCESS_KEY and --secret-key / S3_HIVE_SECRET_KEY"
+                 pass --access-key / --secret-key / --cluster-secret (or set S3_HIVE_ACCESS_KEY, S3_HIVE_SECRET_KEY, S3_HIVE_CLUSTER_SECRET), \
+                 or use --bind 127.0.0.1:9000 for local development"
             )
         })?;
         let secret_key = explicit_secret_key.ok_or_else(|| {
             format!(
                 "refusing to bind network-facing address '{bind}' without explicit S3 secret key; \
-                 set --secret-key / S3_HIVE_SECRET_KEY"
+                 set --secret-key / S3_HIVE_SECRET_KEY alongside --access-key"
             )
         })?;
         if access_key == DEFAULT_DEV_ACCESS_KEY || secret_key == DEFAULT_DEV_SECRET_KEY {
             return Err(format!(
                 "refusing to bind network-facing address '{bind}' with built-in default dev S3 credentials; \
-                 set unique --access-key / S3_HIVE_ACCESS_KEY and --secret-key / S3_HIVE_SECRET_KEY"
+                 generate unique values for --access-key / S3_HIVE_ACCESS_KEY and --secret-key / S3_HIVE_SECRET_KEY \
+                 (e.g. `openssl rand -hex 16`)"
             ));
         }
         let cluster_secret = explicit_cluster_secret.ok_or_else(|| {
             format!(
                 "refusing to bind network-facing address '{bind}' without an explicit cluster secret; \
-                 set --cluster-secret / S3_HIVE_CLUSTER_SECRET"
+                 set --cluster-secret / S3_HIVE_CLUSTER_SECRET (must match across all nodes in the same hive)"
             )
         })?;
         if cluster_secret == DEFAULT_DEV_CLUSTER_SECRET {
             return Err(format!(
                 "refusing to bind network-facing address '{bind}' with built-in default cluster secret; \
-                 set a unique --cluster-secret / S3_HIVE_CLUSTER_SECRET"
+                 set a unique --cluster-secret / S3_HIVE_CLUSTER_SECRET (e.g. `openssl rand -hex 24`) shared by your hive nodes"
             ));
         }
         return Ok(ResolvedServerSecurity {
