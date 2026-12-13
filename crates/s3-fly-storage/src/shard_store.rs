@@ -354,6 +354,55 @@ mod tests {
     }
 
     #[test]
+    fn reopened_store_recovers_shard_count_and_bytes_from_disk() {
+        let dir = std::env::temp_dir().join(format!("s3-fly-shard-reopen-{}", Uuid::new_v4()));
+        let first = vec![0xA1u8; 1024];
+        let second = b"second shard payload: reopen me".to_vec();
+        let first_hash = blake3_hex(&first);
+        let second_hash = blake3_hex(&second);
+        assert_ne!(first_hash, second_hash);
+        let expected_bytes = (first.len() + second.len()) as u64;
+
+        {
+            let store = DiskShardStore::open(&dir).unwrap();
+            store.put_shard(&first_hash, &first).unwrap();
+            store.put_shard(&second_hash, &second).unwrap();
+            let stats = store.stats().unwrap();
+            assert_eq!(stats.shard_count, 2);
+            assert_eq!(stats.total_bytes, expected_bytes);
+        }
+
+        // Reopening rescans the persisted files to seed the cached totals.
+        let reopened = DiskShardStore::open(&dir).unwrap();
+        let stats = reopened.stats().unwrap();
+        assert_eq!(stats.shard_count, 2, "reopen must count shards on disk");
+        assert_eq!(
+            stats.total_bytes, expected_bytes,
+            "reopen byte total must match the files on disk"
+        );
+        assert_eq!(
+            reopened.get_shard_verified(&first_hash).unwrap().unwrap(),
+            first
+        );
+        assert_eq!(
+            reopened.get_shard_verified(&second_hash).unwrap().unwrap(),
+            second
+        );
+
+        // Writing the same shard again is a no-op: neither total increases.
+        reopened.put_shard(&first_hash, &first).unwrap();
+        let stats = reopened.stats().unwrap();
+        assert_eq!(stats.shard_count, 2);
+        assert_eq!(stats.total_bytes, expected_bytes);
+        assert_eq!(
+            reopened.get_shard_verified(&first_hash).unwrap().unwrap(),
+            first
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn quota_enforcement_and_orphan_shard_gc() {
         let dir = std::env::temp_dir().join(format!("s3-fly-quota-gc-{}", Uuid::new_v4()));
         let store = DiskShardStore::open(&dir).unwrap();
@@ -383,6 +432,74 @@ mod tests {
         assert!(store.has_shard(&h1));
         assert!(!store.has_shard(&h2));
         assert_eq!(store.stats().unwrap().shard_count, 1);
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    fn set_shard_mtime(store: &DiskShardStore, hash: &str, modified: SystemTime) {
+        let path = store.shard_path(hash).unwrap();
+        let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+        let times = fs::FileTimes::new()
+            .set_accessed(modified)
+            .set_modified(modified);
+        file.set_times(times).unwrap();
+    }
+
+    #[test]
+    fn orphan_gc_honors_grace_period_for_recent_shards() {
+        let dir = std::env::temp_dir().join(format!("s3-fly-shard-grace-{}", Uuid::new_v4()));
+        let store = DiskShardStore::open(&dir).unwrap();
+
+        let recent_unreferenced = vec![0x11u8; 40];
+        let older_unreferenced = vec![0x22u8; 60];
+        let older_referenced = vec![0x33u8; 50];
+        let recent_hash = blake3_hex(&recent_unreferenced);
+        let stale_hash = blake3_hex(&older_unreferenced);
+        let live_hash = blake3_hex(&older_referenced);
+        for (hash, payload) in [
+            (&recent_hash, &recent_unreferenced),
+            (&stale_hash, &older_unreferenced),
+            (&live_hash, &older_referenced),
+        ] {
+            store.put_shard(hash, payload).unwrap();
+        }
+
+        // `recent_*` keeps its write time (now); the other two are aged by
+        // two hours, comfortably beyond the one-hour grace period and any
+        // filesystem timestamp precision.
+        let long_ago = SystemTime::now()
+            .checked_sub(Duration::from_secs(2 * 60 * 60))
+            .unwrap();
+        set_shard_mtime(&store, &stale_hash, long_ago);
+        set_shard_mtime(&store, &live_hash, long_ago);
+
+        let mut live = HashSet::new();
+        live.insert(live_hash.clone());
+        let (scanned, deleted, reclaimed) = store.gc_orphans(&live, 60 * 60).unwrap();
+        assert_eq!(scanned, 3);
+        assert_eq!(deleted, 1, "only the older unreferenced shard is reclaimed");
+        assert_eq!(reclaimed, older_unreferenced.len() as u64);
+
+        assert!(!store.has_shard(&stale_hash));
+        assert_eq!(store.get_shard_verified(&stale_hash).unwrap(), None);
+
+        let stats = store.stats().unwrap();
+        assert_eq!(stats.shard_count, 2);
+        assert_eq!(
+            stats.total_bytes,
+            (recent_unreferenced.len() + older_referenced.len()) as u64
+        );
+
+        // The recent unreferenced shard survived the grace period, and the
+        // older referenced shard was never a candidate.
+        assert_eq!(
+            store.get_shard_verified(&recent_hash).unwrap().unwrap(),
+            recent_unreferenced
+        );
+        assert_eq!(
+            store.get_shard_verified(&live_hash).unwrap().unwrap(),
+            older_referenced
+        );
 
         let _ = fs::remove_dir_all(&dir);
     }

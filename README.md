@@ -376,6 +376,18 @@ s3-hive \
   --sync-folder "$HOME/Documents/FamilySync:family-cloud:common"
 ```
 
+On Windows, the drive-letter colon stays part of the local path:
+
+```powershell
+# Windows PowerShell: disposable sample folder + sync rule
+New-Item -ItemType Directory -Force -Path C:\HiveDemo | Out-Null
+cargo run --locked -p s3-fly-server -- `
+  --node-id windows-01 `
+  --bind 127.0.0.1:9000 `
+  --data-dir .\.s3-fly-data `
+  --sync-folder "C:\HiveDemo:demo-bucket:common"
+```
+
 ---
 
 ## 224-Node Deterministic Simulation Lab (`s3-fly-sim`)
@@ -393,6 +405,20 @@ Inspired by FoundationDB's deterministic simulation testing, `crates/s3-fly-sim`
 | **S3-Hive v3 Adaptive (Hybrid + LRC + Lazy + Dedup)** | **`0.0000%`** | **`99.959%`** | **`391.4 GB`** | **`1.20x`** | **`9.9 ms`** | **`1,960 Wh`** | **`0`** |
 
 Run the seeded simulation with `cargo run --locked -p s3-fly-sim -- --seed 42`, or use the interactive **Lab & SLA** tab inside the Web UI and desktop app.
+
+#### Reproduce seed 42 as JSON
+
+Export the deterministic seed-42 report:
+
+```bash
+cargo run --locked -p s3-fly-sim -- --seed 42 --json-out seed42-report.json
+```
+
+In `seed42-report.json`, check the top-level `seed` (`42`) and `simulated_days` (`15.0` — 1,440 fifteen-minute ticks). The `results` array holds the three architecture entries (`mesh_hold_replication`, `static_reed_solomon`, `s3_hive_adaptive_v3`); each entry carries its `label` plus metrics such as `data_loss_probability`, `read_availability_percent`, `repair_bandwidth_gb`, `storage_amplification`, `p99_latency_ms`, `energy_consumption_wh_day`, and `metadata_correctness_violations`. With `jq` available, summarize the report with:
+
+```bash
+jq '{seed, simulated_days, results: [.results[] | {architecture, read_availability_percent, repair_bandwidth_gb, storage_amplification, p99_latency_ms}]}' seed42-report.json
+```
 
 ---
 

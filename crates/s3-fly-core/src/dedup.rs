@@ -357,6 +357,131 @@ pub fn decompress_after_decrypt(data: &[u8], codec: CompressionCodec) -> Result<
 mod tests {
     use super::*;
 
+    fn generated_fixture(len: usize) -> Vec<u8> {
+        let mut data = vec![0u8; len];
+        let mut s: u64 = 42;
+        for b in &mut data {
+            s = s
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            *b = (s >> 33) as u8;
+        }
+        data
+    }
+
+    /// Assert that `bounds` are half-open ranges covering every byte of `data`
+    /// exactly once: first starts at 0, last ends at `data.len()`, adjacent
+    /// ranges meet, and rejoining the slices reproduces `data`.
+    ///
+    /// For a valid configuration (as used by these tests, where the configured
+    /// sizes need no clamping in `fastcdc_chunk_boundaries`), every chunk
+    /// except a possibly short final one must lie within
+    /// `min_size..=max_size`; the final chunk may be shorter than `min_size`
+    /// but must never exceed `max_size`.
+    fn assert_boundaries_cover_exactly_once(
+        data: &[u8],
+        cfg: FastCdcConfig,
+    ) -> Vec<(usize, usize)> {
+        let bounds = fastcdc_chunk_boundaries(data, cfg);
+        if data.is_empty() {
+            assert!(bounds.is_empty(), "empty input must yield no chunks");
+            return bounds;
+        }
+
+        assert_eq!(
+            bounds.first().map(|(start, _)| *start),
+            Some(0),
+            "first chunk must start at 0"
+        );
+        assert_eq!(
+            bounds.last().map(|(_, end)| *end),
+            Some(data.len()),
+            "last chunk must end at the input length"
+        );
+
+        for window in bounds.windows(2) {
+            assert_eq!(
+                window[0].1, window[1].0,
+                "adjacent chunks must meet without gaps or overlaps: \
+                 ({}, {}) then ({}, {})",
+                window[0].0, window[0].1, window[1].0, window[1].1
+            );
+        }
+
+        let mut covered = 0usize;
+        for &(start, end) in &bounds {
+            assert!(start < end, "chunk ({start}, {end}) must be nonempty");
+            assert!(end <= data.len(), "chunk ({start}, {end}) exceeds input");
+            covered += end - start;
+        }
+        assert_eq!(
+            covered,
+            data.len(),
+            "chunks must cover every input byte exactly once"
+        );
+
+        let min_sz = cfg.min_size.max(64);
+        let max_sz = cfg.max_size.max(cfg.avg_size.max(min_sz));
+        let (last, non_final) = bounds
+            .split_last()
+            .expect("nonempty input must yield at least one chunk");
+        for &(start, end) in non_final {
+            let len = end - start;
+            assert!(
+                (min_sz..=max_sz).contains(&len),
+                "non-final chunk length {len} must be within {min_sz}..={max_sz}"
+            );
+        }
+        let final_len = last.1 - last.0;
+        assert!(
+            final_len <= max_sz,
+            "final chunk length {final_len} must not exceed {max_sz}"
+        );
+
+        let rejoined: Vec<u8> = bounds
+            .iter()
+            .flat_map(|&(start, end)| data[start..end].iter().copied())
+            .collect();
+        assert_eq!(rejoined, data, "slicing and rejoining must reproduce input");
+
+        bounds
+    }
+
+    #[test]
+    fn fastcdc_chunk_boundaries_cover_empty_and_short_inputs() {
+        let cfg = FastCdcConfig::fine();
+
+        let bounds = assert_boundaries_cover_exactly_once(&[], cfg);
+        assert!(bounds.is_empty());
+
+        // Shorter than the configured minimum, and exactly at it, yield a
+        // single chunk spanning the whole input.
+        for len in [1, cfg.min_size - 1, cfg.min_size] {
+            let data = generated_fixture(len);
+            let bounds = assert_boundaries_cover_exactly_once(&data, cfg);
+            assert_eq!(
+                bounds,
+                vec![(0, len)],
+                "input of {len} bytes (<= min_size {}) must be one chunk",
+                cfg.min_size
+            );
+        }
+    }
+
+    #[test]
+    fn fastcdc_chunk_boundaries_cover_generated_multi_chunk_input() {
+        let cfg = FastCdcConfig::fine();
+        // 256 KiB against a 16 KiB average size yields several chunks; the
+        // helper additionally checks coverage, bounds, and rejoining.
+        let data = generated_fixture(256 * 1024);
+        let bounds = assert_boundaries_cover_exactly_once(&data, cfg);
+        assert!(
+            bounds.len() >= 4,
+            "expected several chunks for a 256 KiB fixture, got {}",
+            bounds.len()
+        );
+    }
+
     #[test]
     fn fastcdc_survives_prefix_insertion_and_deduplicates_identical_libraries() {
         // Synthesize a 256 KiB realistic photo/data blob
