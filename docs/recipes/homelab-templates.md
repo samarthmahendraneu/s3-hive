@@ -83,3 +83,59 @@ curl -fsSL "$LATEST_URL" -o /tmp/s3-hive.deb
 sudo apt-get update && sudo apt-get install -y /tmp/s3-hive.deb
 s3-hive --help
 ```
+
+---
+
+## 6. Prometheus & Grafana Monitoring
+
+Every S3-Hive node exposes native **Prometheus (`0.0.4`)** and **OpenMetrics (`1.0.0`)** telemetry at `/_fly/metrics` (and `/metrics` whenever no S3 bucket named `metrics` exists). The endpoint exports cluster health, per-node RTT/trust/capacity, erasure durability nines, L1 hot-cache hit ratios, adaptive immune/ransomware counters, AI Cortex fitness, and HTTP request latency histograms without leaking credentials, IP addresses, or bucket/object names.
+
+Add a scrape job to `prometheus.yml`:
+
+```yaml
+scrape_configs:
+  - job_name: "s3-hive"
+    metrics_path: /_fly/metrics
+    scrape_interval: 15s
+    static_configs:
+      - targets:
+          - "nas-main-01.tailnet.ts.net:9000"
+```
+
+Recommended starter alert rules (`s3-hive-alerts.yml`):
+
+```yaml
+groups:
+  - name: s3-hive
+    rules:
+      - alert: S3HiveQuorumWarning
+        expr: s3_hive_quorum_warning_active == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "S3-Hive quorum or failure-domain warning active on {{ $labels.instance }}"
+
+      - alert: S3HiveDegradedShards
+        expr: s3_hive_shards_degraded > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $value }} degraded erasure shards detected on {{ $labels.instance }}"
+
+      - alert: S3HiveRansomwareShieldTriggered
+        expr: increase(s3_hive_immune_ransomware_shields_triggered_total[15m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "S3-Hive ransomware delete-storm shield triggered on {{ $labels.instance }}"
+
+      - alert: S3HiveQuarantinedPeer
+        expr: s3_hive_immune_quarantined_nodes > 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "{{ $value }} Byzantine/corrupted peer(s) quarantined by S3-Hive immune system"
+```

@@ -6,7 +6,7 @@ This living roadmap tracks upcoming engineering, UI/UX, packaging, and community
 - **Core & Storage Engine**: `RS(6,4)` + LRC erasure coding, BLAKE3 integrity + healing, `AES-256-GCM` + Argon2id Private Vault, Shamir `(t, n)` recovery, `redb` + HLC CRDT metadata, WORM snapshots, and FastCDC vault dedup.
 - **Swarm & Immune**: `iroh 1.6` QUIC P2P (`s3-hive/p2p/2`), LAN UDP discovery, `PeerBackend::S3Witness` (R2/B2/S3), 3-way BLAKE3 folder sync, Byzantine peer quarantine, and ransomware delete-storm shield.
 - **Surfaces**: `s3-hive` CLI, Axum S3 XML REST API + Web PWA (`/ui`), pure-Rust GPUI desktop app (`s3-fly-desktop`), Android (Kotlin/Compose), iOS (SwiftUI/XCFramework), and GitHub Pages site (`docs/`).
-- **CI & Verification**: 87 Rust unit/HTTP integration tests (`pull-request.yml` + desktop contrast test), external `aws`/`rclone`/`restic` S3 compat CI (`s3-compat.yml`), 224-node deterministic sim (`s3-fly-sim`), and 5-container Docker chaos (`scripts/docker_e2e_test.py`).
+- **CI & Verification**: 109 Rust unit/HTTP/FFI tests (`pull-request.yml`, plus desktop WCAG contrast test), zero-sorry Lean 4 formal proofs (`formal/` for HLC CRDT, Causal GC/WORM, LRC/GF(2^8), and Quorum consensus), external `aws`/`rclone`/`restic` S3 compat CI (`s3-compat.yml`), 224-node deterministic sim (`s3-fly-sim`), and 5-container Docker chaos (`scripts/docker_e2e_test.py`).
 
 ---
 
@@ -25,9 +25,9 @@ This living roadmap tracks upcoming engineering, UI/UX, packaging, and community
 
 ### 3. S3 Compatibility & Storage Hardening
 - [x] Expand S3 edge-case handling & test coverage in `crates/s3-fly-core/src/crypto.rs`, `crates/s3-fly-server/src/router.rs`, and `crates/s3-fly-server/tests/s3_api.rs` (RFC 9110 `If-Match`/`If-None-Match`/`If-Modified-Since`/`If-Unmodified-Since` on `GET`/`HEAD` in O(1), conditional `PUT` writes, `If-Range`, `416` with `Content-Range: bytes */<size>`, multipart `ListParts`/`AbortMultipartUpload`, and presigned URL `X-Amz-Expires`/scope/method edge cases).
-- [ ] Extend conditional headers to `CopyObject` (`x-amz-copy-source-if-match`, `x-amz-copy-source-if-none-match`) and add `ListMultipartUploads` (`GET /{bucket}?uploads`).
+- [ ] Extend conditional headers to `CopyObject` (`x-amz-copy-source-if-match`, `x-amz-copy-source-if-none-match`) and add `ListMultipartUploads` (`GET /{bucket}?uploads`) *(implemented on open branch `auto/2026-12-11-s3-copy-multipart-compat`, pending merge)*.
 - [ ] Benchmark and profile `s3-fly-swarm` hedged read cancellation and `LRC` single-shard repair under churn.
-- [ ] Audit error messages in CLI (`crates/s3-fly-server/src/cli.rs`) and Web UI for actionable troubleshooting hints.
+- [ ] Audit error messages in CLI (`crates/s3-fly-server/src/cli.rs`) and Web UI for actionable troubleshooting hints *(implemented on open branch `auto/2026-12-12-cli-webui-error-hints`, pending merge)*.
 
 ### 4. Contributor Onboarding & Community Growth
 - [ ] Curate a `Good First Issues` section in `CONTRIBUTING.md` covering isolated improvements in `s3-fly-core`, `web_ui.html`, `docs/recipes/`, and `scripts/` (`.github/ISSUE_TEMPLATE/` already has `bug-report.yml` and `feature-request.yml`).
@@ -37,6 +37,6 @@ This living roadmap tracks upcoming engineering, UI/UX, packaging, and community
 
 ## Backlog / Medium-Term Ideas
 - [ ] Signed macOS `.app` notarization & Windows Authenticode setup docs when signing certificates are available.
-- [ ] Prometheus/OpenMetrics `/metrics` endpoint for homelab Grafana dashboards.
+- [x] Prometheus/OpenMetrics `/metrics` and `/_fly/metrics` telemetry endpoint for homelab Grafana dashboards (`crates/s3-fly-server/src/metrics.rs`, `router.rs`, `tests/s3_api.rs`, `docs/recipes/homelab-templates.md`): lock-free HTTP latency histogram & surface counters, full cluster/storage/durability/cache/immune/cortex/per-node telemetry, strict Prometheus `0.0.4` & OpenMetrics `1.0.0` RFC 9110 `Accept` quality negotiation, zero secret/bucket/key leakage, and collision-safe fallback for S3 buckets literally named `metrics`.
 - [ ] Multi-user / multi-tenant bucket ACL policy templates for family & small-team NAS setups.
 - [ ] Interactive Web UI tour / sandbox demo mode linked from `docs/index.html`.

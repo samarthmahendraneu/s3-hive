@@ -2588,3 +2588,178 @@ async fn s3_conditional_headers_ranges_multipart_and_presign_edge_cases() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dir_auth);
 }
+
+#[tokio::test]
+async fn prometheus_and_openmetrics_endpoints_track_live_telemetry_and_preserve_s3_bucket_named_metrics() {
+    let (base, dir) = spawn_test_server(9, "bee-metrics-01").await;
+    let client = Client::new();
+
+    // 1. Default Prometheus 0.0.4 scrape on both /metrics and /_fly/metrics
+    let prom_resp = client.get(format!("{base}/metrics")).send().await.unwrap();
+    assert_eq!(prom_resp.status(), 200);
+    assert_eq!(
+        prom_resp
+            .headers()
+            .get("content-type")
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "text/plain; version=0.0.4; charset=utf-8"
+    );
+    assert_eq!(
+        prom_resp
+            .headers()
+            .get("cache-control")
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "no-store"
+    );
+    let prom_body = prom_resp.text().await.unwrap();
+    assert!(prom_body.contains("s3_hive_build_info{"));
+    assert!(prom_body.contains("node_id=\"bee-metrics-01\""));
+    assert!(prom_body.contains("s3_hive_nodes{state=\"alive\"} 10"));
+    assert!(prom_body.contains("s3_hive_erasure_data_shards 6"));
+    assert!(prom_body.contains("s3_hive_erasure_parity_shards 4"));
+    assert!(prom_body.contains("s3_hive_node_up{node_id=\"bee-metrics-01\""));
+    assert!(!prom_body.ends_with("# EOF\n"));
+
+    // 2. OpenMetrics 1.0 content negotiation on /_fly/metrics
+    let om_resp = client
+        .get(format!("{base}/_fly/metrics"))
+        .header(
+            "accept",
+            "application/openmetrics-text; version=1.0.0, text/plain; q=0.5",
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(om_resp.status(), 200);
+    assert_eq!(
+        om_resp
+            .headers()
+            .get("content-type")
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "application/openmetrics-text; version=1.0.0; charset=utf-8"
+    );
+    let om_body = om_resp.text().await.unwrap();
+    assert!(om_body.contains("# TYPE s3_hive_build info\n"));
+    assert!(om_body.contains("# TYPE s3_hive_storage_writes counter\n"));
+    assert!(om_body.ends_with("# EOF\n"));
+
+    // 2b. Non-GET /metrics (HEAD), S3 query params (?list-type=2), and SigV4-signed GET /metrics
+    // still behave as S3 bucket calls even before a bucket named "metrics" exists.
+    let head_missing_metrics = client.head(format!("{base}/metrics")).send().await.unwrap();
+    assert_eq!(head_missing_metrics.status(), 404);
+
+    let list_missing_metrics = client
+        .get(format!("{base}/metrics?list-type=2"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(list_missing_metrics.status(), 404);
+    assert!(list_missing_metrics
+        .text()
+        .await
+        .unwrap()
+        .contains("NoSuchBucket"));
+
+    let sigv4_missing_metrics = client
+        .get(format!("{base}/metrics"))
+        .header(
+            "authorization",
+            "AWS4-HMAC-SHA256 Credential=s3flyadmin/20261215/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=deadbeef",
+        )
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(sigv4_missing_metrics.status(), 403);
+    assert!(sigv4_missing_metrics
+        .text()
+        .await
+        .unwrap()
+        .contains("SignatureDoesNotMatch"));
+
+    // 3. Perform live S3 writes & reads and verify metrics reflect the new objects, bytes & HTTP counts
+    let put_bucket = client.put(format!("{base}/backups")).send().await.unwrap();
+    assert_eq!(put_bucket.status(), 200);
+
+    let payload = b"prometheus telemetry payload 0123456789";
+    let put_obj = client
+        .put(format!("{base}/backups/snap.bin"))
+        .body(payload.to_vec())
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put_obj.status(), 200);
+
+    let get_obj = client
+        .get(format!("{base}/backups/snap.bin"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(get_obj.status(), 200);
+    assert_eq!(get_obj.bytes().await.unwrap().as_ref(), payload);
+
+    let after_body = client
+        .get(format!("{base}/_fly/metrics"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(after_body.contains("s3_hive_buckets 1\n"));
+    assert!(after_body.contains("s3_hive_objects 1\n"));
+    assert!(after_body.contains(&format!("s3_hive_logical_bytes {}\n", payload.len())));
+    assert!(after_body.contains("s3_hive_storage_writes_total 1\n"));
+    assert!(after_body.contains("s3_hive_storage_reads_total 1\n"));
+    assert!(after_body.contains("s3_hive_http_requests_total{surface=\"s3\",status_class=\"2xx\"} 3\n"));
+    assert!(after_body.contains("s3_hive_http_requests_total{surface=\"s3\",status_class=\"4xx\"} 3\n"));
+    assert!(after_body.contains("s3_hive_http_requests_total{surface=\"metrics\",status_class=\"2xx\"} 2\n"));
+    // Bucket/object names must never leak into Prometheus text output.
+    assert!(!after_body.contains("backups"));
+    assert!(!after_body.contains("snap.bin"));
+
+    // 4. S3 bucket collision safety: creating and using a bucket literally named "metrics" still works,
+    // while /_fly/metrics continues serving Prometheus telemetry unconditionally.
+    let create_metrics_bucket = client.put(format!("{base}/metrics")).send().await.unwrap();
+    assert_eq!(create_metrics_bucket.status(), 200);
+
+    let put_in_metrics = client
+        .put(format!("{base}/metrics/report.txt"))
+        .body("bucket named metrics works")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(put_in_metrics.status(), 200);
+
+    let list_metrics_bucket = client
+        .get(format!("{base}/metrics?list-type=2"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(list_metrics_bucket.status(), 200);
+    let list_xml = list_metrics_bucket.text().await.unwrap();
+    assert!(list_xml.contains("<Name>metrics</Name>"));
+    assert!(list_xml.contains("<Key>report.txt</Key>"));
+
+    // Even bare GET /metrics now resolves to the S3 bucket once "metrics" exists, while /_fly/metrics stays Prometheus.
+    let bare_metrics_bucket = client.get(format!("{base}/metrics")).send().await.unwrap();
+    assert_eq!(bare_metrics_bucket.status(), 200);
+    assert!(bare_metrics_bucket.text().await.unwrap().contains("<Name>metrics</Name>"));
+
+    let canonical_prom = client
+        .get(format!("{base}/_fly/metrics"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(canonical_prom.status(), 200);
+    let canonical_body = canonical_prom.text().await.unwrap();
+    assert!(canonical_body.contains("s3_hive_buckets 2\n"));
+    assert!(canonical_body.contains("s3_hive_objects 2\n"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

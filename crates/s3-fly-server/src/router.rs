@@ -1,3 +1,7 @@
+use crate::metrics::{
+    render_prometheus, wants_openmetrics, HttpSurface, MetricsRegistry, OPENMETRICS_CONTENT_TYPE,
+    PROMETHEUS_CONTENT_TYPE,
+};
 use crate::web_auth::{is_loopback_bind, WebUiAuth};
 use crate::web_ui;
 use crate::xml;
@@ -36,6 +40,7 @@ pub struct AppState {
     pub endpoint_url: String,
     pub web_auth: Arc<WebUiAuth>,
     pub require_s3_auth: bool,
+    pub metrics: Arc<MetricsRegistry>,
 }
 
 pub fn build_router(hive: Arc<HiveOrganism>, endpoint_url: String) -> Router {
@@ -62,6 +67,7 @@ pub fn build_router_with_options(
         endpoint_url,
         web_auth,
         require_s3_auth,
+        metrics: Arc::new(MetricsRegistry::new()),
     };
 
     let cors = CorsLayer::new()
@@ -143,6 +149,7 @@ pub fn build_router_with_options(
         .route("/_fly/ui/auth/status", get(fly_ui_auth_status))
         .route("/_fly/ui/auth/login", post(fly_ui_auth_login))
         // Organism Control, Device-Aware Weightage & Youth Migration API (JSON)
+        .route("/_fly/metrics", get(serve_prometheus_metrics))
         .route("/_fly/status", get(fly_status))
         .route("/_fly/nodes", get(fly_nodes))
         .route("/_fly/nodes/join", post(fly_join_node))
@@ -210,11 +217,18 @@ pub fn build_router_with_options(
             "/_peer/torrent/piece/{hash}",
             get(peer_torrent_piece).put(peer_torrent_put_piece),
         )
+        // Prometheus / OpenMetrics scrape endpoint (falls back to S3 bucket dispatch when a
+        // bucket named "metrics" exists, a non-GET method is used, or S3 query/SigV4 params appear)
+        .route("/metrics", any(metrics_or_s3_bucket_dispatch))
         // Full AWS S3 REST XML API
         .route("/", get(s3_list_buckets))
         .route("/{bucket}", any(s3_bucket_dispatch))
         .route("/{bucket}/", any(s3_bucket_dispatch))
         .route("/{bucket}/{*key}", any(s3_object_dispatch))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            track_http_metrics,
+        ))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024 * 1024))
         .layer(cors)
         .with_state(state)
@@ -271,6 +285,89 @@ async fn require_web_viewer(State(state): State<AppState>, request: Request, nex
         return StatusCode::UNAUTHORIZED.into_response();
     }
     next.run(request).await
+}
+
+fn is_sigv4_authorization(headers: &HeaderMap) -> bool {
+    headers
+        .get("authorization")
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.trim_start().starts_with("AWS4-HMAC-SHA256"))
+}
+
+fn should_serve_root_metrics(
+    state: &AppState,
+    method: &Method,
+    uri: &Uri,
+    headers: &HeaderMap,
+) -> bool {
+    *method == Method::GET
+        && uri.query().is_none_or(str::is_empty)
+        && !is_sigv4_authorization(headers)
+        && state.hive.get_bucket("metrics").is_err()
+}
+
+async fn track_http_metrics(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let path = request.uri().path();
+    let surface = if path == "/metrics" {
+        if should_serve_root_metrics(&state, request.method(), request.uri(), request.headers()) {
+            HttpSurface::Metrics
+        } else {
+            HttpSurface::S3
+        }
+    } else {
+        HttpSurface::from_path(path)
+    };
+    let _in_flight = state.metrics.track_in_flight();
+    let started = std::time::Instant::now();
+    let response = next.run(request).await;
+    state
+        .metrics
+        .record_http_request(surface, response.status(), started.elapsed());
+    response
+}
+
+async fn serve_prometheus_metrics(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let openmetrics = wants_openmetrics(&headers);
+    let body = render_prometheus(&state.hive, &state.metrics, openmetrics);
+    let content_type = if openmetrics {
+        OPENMETRICS_CONTENT_TYPE
+    } else {
+        PROMETHEUS_CONTENT_TYPE
+    };
+    (
+        StatusCode::OK,
+        [
+            ("content-type", content_type),
+            ("cache-control", "no-store"),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+async fn metrics_or_s3_bucket_dispatch(
+    State(state): State<AppState>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    if should_serve_root_metrics(&state, &method, &uri, &headers) {
+        return serve_prometheus_metrics(State(state), headers).await;
+    }
+    s3_bucket_dispatch(
+        State(state),
+        method,
+        Path("metrics".to_string()),
+        uri,
+        headers,
+        body,
+    )
+    .await
 }
 
 // =============================================================================

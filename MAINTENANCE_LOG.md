@@ -4,6 +4,24 @@ Automated maintenance entries for `samarthmahendraneu/s3-hive`.
 
 ---
 
+## 2026-12-15 — Prometheus & OpenMetrics Telemetry Endpoint (`/_fly/metrics` & `/metrics`)
+- **Branch**: `auto/2026-12-15-prometheus-metrics-endpoint`
+- **Summary**:
+  - **Metrics Engine (`crates/s3-fly-server/src/metrics.rs`)**: Implemented a lock-free, bounded-cardinality `MetricsRegistry` and exporter emitting Prometheus `0.0.4` and OpenMetrics `1.0.0` text exposition covering build/process info, HTTP in-flight gauge, per-surface/status-class counters (`s3`, `fly`, `ui`, `peer`, `metrics`), 12-bucket HTTP latency histograms, swarm membership/failure-domain gauges, erasure durability/availability nines, healing/mitosis/youth-migration/GC counters, storage latency percentiles (`p50`/`p95`/`p99`), L1 cache metrics, adaptive immune & ransomware shield counters, AI Cortex fitness/genome metrics, and per-node health/RTT/pheromone/trust/capacity gauges.
+  - **Strict Spec Compliance & Security Invariant**: Enforced strict OpenMetrics `1.0.0` vs. Prometheus `0.0.4` formatting (OpenMetrics counter families omit `_total` in `# TYPE`/`# HELP` while keeping `_total` on samples, `s3_hive_build` uses `info` type in OpenMetrics and `gauge` in Prometheus, `percentile` label avoids reserved `quantile` on gauges, label escaping strips `\r` and only emits valid `\\`/`\"`/`\n` escapes, and RFC 9110 `Accept` quality negotiation compares `q` weights between `application/openmetrics-text` and `text/plain`). Verified zero leakage of credentials, cluster secrets, bind IP addresses, `iroh_node_id`, bucket names, or object keys.
+  - **Collision-Safe Router Integration (`crates/s3-fly-server/src/router.rs`, `lib.rs`)**: Wired canonical `/_fly/metrics` and root `/metrics` plus `track_http_metrics` middleware. Root `/metrics` seamlessly falls back to S3 bucket dispatch for non-`GET` methods (e.g., `HEAD`/`PUT`), S3 query params (`?list-type=2`), SigV4 `Authorization` headers, or whenever an S3 bucket literally named `metrics` exists, while `/_fly/metrics` unconditionally serves telemetry.
+  - **Tests & Homelab Docs (`crates/s3-fly-server/tests/s3_api.rs`, `docs/recipes/homelab-templates.md`)**: Added 4 unit tests in `metrics.rs` and end-to-end HTTP integration test `prometheus_and_openmetrics_endpoints_track_live_telemetry_and_preserve_s3_bucket_named_metrics`, plus a Prometheus scrape job and starter Grafana/Alertmanager rules (`S3HiveQuorumWarning`, `S3HiveDegradedShards`, `S3HiveRansomwareShieldTriggered`, `S3HiveQuarantinedPeer`) in `docs/recipes/homelab-templates.md`.
+  - **Outreach Refresh (`OUTREACH_LOG.md`)**: 7 days elapsed since Draft #1 (`2026-12-08`); drafted an updated **Draft #2 (`2026-12-15`)** reflecting current `main` + milestone progress (109 tests, Lean 4 formal proofs, Prometheus/OpenMetrics, Desktop/iOS/Web UI craft) and fresh good-first-issue areas.
+- **Verification**:
+  - `cargo test --locked -p s3-fly-core -p s3-fly-storage -p s3-fly-immune -p s3-fly-cortex -p s3-fly-swarm -p s3-fly-sim -p s3-fly-server -p s3-hive`: **107 passed, 0 failed** (`core` 33, `cortex` 2, `immune` 2, `server` lib 24 + `s3_api` 14, `sim` 1, `storage` 13, `swarm` 18, `s3-hive` 0).
+  - `cargo test --locked -p s3-fly-android -p s3-fly-ios`: **2 passed, 0 failed**.
+  - `cargo check --locked -p s3-fly-desktop`: **passed (0 errors)**.
+  - `cargo clippy --locked -p s3-fly-server --no-deps --all-targets`: **passed (0 errors, 0 warnings in `s3-fly-server`)**.
+- **Next Priority**:
+  - Curate a `Good First Issues` onboarding section in `CONTRIBUTING.md` (with concrete file pointers across `s3-fly-core`, `s3-fly-swarm`, `web_ui.html`, `docs/recipes/`, and `scripts/`), or prepare `crates.io` publish readiness + CI `clippy`/`rustfmt` checks.
+
+---
+
 ## 2026-12-09 — GPUI Desktop UI Audit, Contrast Fixes, Global Transfer Dock & Zero-Warning Cleanup
 - **Branch**: `auto/2026-12-09-desktop-ui-contrast-transfer-polish`
 - **Summary**:
