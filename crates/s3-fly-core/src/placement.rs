@@ -231,6 +231,7 @@ pub fn select_availability_aware_nodes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::device::DeviceClass;
 
     #[test]
     fn placement_spreads_across_zones_and_skips_dead_nodes() {
@@ -330,5 +331,154 @@ mod tests {
         assert!(ids.contains(&"cloud-witness"));
         assert!(!ids.contains(&"iphone-16"), "ClientOnly phone must receive 0 shards");
         assert!(!ids.contains(&"full-nas"), "Quota-full host must receive 0 shards");
+    }
+
+    fn placement_node(id: &str, zone: &str, class: DeviceClass) -> NodeInfo {
+        use crate::device::DeviceProfile;
+
+        let mut node = NodeInfo::new(id.to_string(), format!("{id}.local:9000"), zone.to_string());
+        node.device_profile = DeviceProfile::preset(class, id.to_string(), 0.5);
+        node
+    }
+
+    fn witness_node(id: &str, zone: &str, cloud_cost_per_gb_month: f64) -> NodeInfo {
+        let mut node = placement_node(id, zone, DeviceClass::CloudWitness);
+        node.device_profile.cloud_cost_per_gb_month = cloud_cost_per_gb_month;
+        node
+    }
+
+    fn anchor_locals() -> Vec<NodeInfo> {
+        vec![
+            placement_node("anchor-desktop", "zone-desktop", DeviceClass::MacDesktop),
+            placement_node("anchor-nas", "zone-nas", DeviceClass::LinuxServerNas),
+            placement_node(
+                "anchor-windows",
+                "zone-windows",
+                DeviceClass::WindowsDesktop,
+            ),
+        ]
+    }
+
+    fn laptop_locals() -> Vec<NodeInfo> {
+        vec![
+            placement_node("laptop-1", "zone-laptop-1", DeviceClass::MacLaptop),
+            placement_node("laptop-2", "zone-laptop-2", DeviceClass::MacLaptop),
+            placement_node("laptop-3", "zone-laptop-3", DeviceClass::MacLaptop),
+        ]
+    }
+
+    fn witnesses() -> Vec<NodeInfo> {
+        vec![
+            witness_node("witness-cheap", "zone-cloud-cheap", 0.002),
+            witness_node("witness-expensive", "zone-cloud-expensive", 0.012),
+        ]
+    }
+
+    fn selected_ids(selected: &[NodeInfo]) -> HashSet<String> {
+        selected.iter().map(|n| n.id.clone()).collect()
+    }
+
+    fn assert_unique_ids(selected: &[NodeInfo]) {
+        let ids = selected_ids(selected);
+        assert_eq!(
+            ids.len(),
+            selected.len(),
+            "selected node IDs must be unique: {ids:?}"
+        );
+    }
+
+    fn cloud_ids(selected: &[NodeInfo]) -> Vec<String> {
+        selected
+            .iter()
+            .filter(|n| n.device_profile.storage_role.is_cloud())
+            .map(|n| n.id.clone())
+            .collect()
+    }
+
+    fn read_availability(nodes: &[NodeInfo], k_required: usize) -> f64 {
+        let probs: Vec<f64> = nodes
+            .iter()
+            .map(|n| n.device_profile.effective_online_probability())
+            .collect();
+        crate::durability::evaluate_poisson_binomial_read_availability(&probs, k_required)
+    }
+
+    #[test]
+    fn availability_aware_selection_stays_local_when_locals_meet_target() {
+        let locals = anchor_locals();
+        let mut nodes = locals.clone();
+        nodes.extend(witnesses());
+
+        let target = 0.99;
+        assert!(
+            read_availability(&locals, 2) >= target,
+            "fixture premise: anchor locals alone must meet the target"
+        );
+
+        let selected =
+            select_availability_aware_nodes("bucket/object.bin", &nodes, 2, 3, target, false);
+        assert_eq!(selected.len(), 3);
+        assert_unique_ids(&selected);
+        assert!(
+            cloud_ids(&selected).is_empty(),
+            "no cloud witness when locals meet target: {:?}",
+            cloud_ids(&selected)
+        );
+        assert_eq!(
+            selected_ids(&selected),
+            locals.iter().map(|n| n.id.clone()).collect::<HashSet<_>>()
+        );
+    }
+
+    #[test]
+    fn availability_aware_selection_required_witness_uses_cheapest_eligible() {
+        let locals = anchor_locals();
+        let witnesses = witnesses();
+        assert!(
+            witnesses[0].device_profile.cloud_cost_per_gb_month
+                < witnesses[1].device_profile.cloud_cost_per_gb_month,
+            "fixture premise: first witness is the cheaper one"
+        );
+        let mut nodes = locals;
+        nodes.extend(witnesses);
+
+        let selected =
+            select_availability_aware_nodes("bucket/object.bin", &nodes, 2, 3, 0.99, true);
+        assert_eq!(selected.len(), 3);
+        assert_unique_ids(&selected);
+        assert_eq!(cloud_ids(&selected), vec!["witness-cheap".to_string()]);
+        assert_eq!(
+            selected
+                .iter()
+                .filter(|n| !n.device_profile.storage_role.is_cloud())
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn availability_aware_selection_swaps_in_witness_to_reach_target() {
+        let locals = laptop_locals();
+        let target = 0.90;
+        assert!(
+            read_availability(&locals, 2) < target,
+            "fixture premise: laptop locals alone must miss the target"
+        );
+        let mut nodes = locals;
+        nodes.extend(witnesses());
+
+        let selected =
+            select_availability_aware_nodes("bucket/object.bin", &nodes, 2, 3, target, false);
+        assert_eq!(selected.len(), 3);
+        assert_unique_ids(&selected);
+        assert_eq!(
+            cloud_ids(&selected),
+            vec!["witness-cheap".to_string()],
+            "the cheapest witness is swapped in to reach the target"
+        );
+        assert!(
+            read_availability(&selected, 2) >= target,
+            "selection with witness must meet the target"
+        );
     }
 }
