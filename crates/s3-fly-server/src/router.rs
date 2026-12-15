@@ -726,6 +726,10 @@ async fn s3_object_dispatch(
         return resp;
     }
     let resource = format!("/{bucket}/{key}");
+    // Decode AWS streaming SigV4 (`aws-chunked`) bodies (e.g. Restic/minio-go
+    // uploads) after authentication, which already accepts STREAMING-*
+    // payload hashes. Without this the framing bytes would be stored as
+    // object data.
     let body = match decode_aws_chunked_if_needed(&headers, body) {
         Ok(decoded) => decoded,
         Err(e) => return s3_err_response(e, &resource),
@@ -1194,7 +1198,11 @@ fn decode_aws_chunked_if_needed(headers: &HeaderMap, body: Bytes) -> s3_fly_core
 
     let raw = body.as_ref();
     let mut cursor = 0usize;
-    let mut out = Vec::with_capacity(expected_len.unwrap_or(raw.len()));
+    // Cap the pre-allocation at the framed body size: the decoded output can
+    // never exceed it, and expected_len is client-supplied — an unbounded
+    // with_capacity(huge) would abort instead of reaching the length-mismatch
+    // rejection below.
+    let mut out = Vec::with_capacity(expected_len.unwrap_or(raw.len()).min(raw.len()));
     let mut saw_terminator = false;
 
     while cursor < raw.len() {
@@ -1436,6 +1444,86 @@ fn parse_byte_range(header: &str, total_len: usize) -> s3_fly_core::Result<(usiz
         return Err(S3FlyError::InvalidRange(header.into()));
     }
     Ok((start, end))
+}
+
+#[cfg(test)]
+mod aws_chunked_tests {
+    use super::*;
+
+    fn framed(chunks: &[&str]) -> Vec<u8> {
+        let mut out = Vec::new();
+        for chunk in chunks {
+            out.extend_from_slice(format!("{:x};chunk-signature=00\r\n", chunk.len()).as_bytes());
+            out.extend_from_slice(chunk.as_bytes());
+            out.extend_from_slice(b"\r\n");
+        }
+        out.extend_from_slice(b"0;chunk-signature=00\r\nx-amz-checksum-crc32=AAAAAA==\r\n\r\n");
+        out
+    }
+
+    fn streaming_headers() -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert("content-encoding", HeaderValue::from_static("aws-chunked"));
+        headers
+    }
+
+    fn decode_stream(input: &[u8]) -> s3_fly_core::Result<Bytes> {
+        decode_aws_chunked_if_needed(&streaming_headers(), Bytes::copy_from_slice(input))
+    }
+
+    #[test]
+    fn decodes_multi_chunk_stream_with_signatures_and_trailer() {
+        let decoded =
+            decode_stream(&framed(&["Hello ", "aws-chunked", " world!"])).unwrap();
+        assert_eq!(decoded.as_ref(), b"Hello aws-chunked world!");
+    }
+
+    #[test]
+    fn empty_stream_decodes_to_empty() {
+        assert_eq!(decode_stream(&framed(&[])).unwrap(), Bytes::from_static(b""));
+    }
+
+    #[test]
+    fn rejects_malformed_streams() {
+        assert!(decode_stream(b"zz\r\nabc\r\n0\r\n\r\n").is_err());
+        assert!(decode_stream(b"ffffffffffffffff;chunk-signature=00\r\nabc\r\n").is_err());
+        assert!(decode_stream(b"5\r\nabc").is_err());
+        assert!(decode_stream(b"3\r\nabcXX0\r\n\r\n").is_err());
+        assert!(decode_stream(b"3\r\nabc\r\n").is_err());
+    }
+
+    #[test]
+    fn body_passes_through_without_streaming_headers() {
+        let literal = b"3;chunk-signature=00\r\nabc\r\n0;chunk-signature=00\r\n\r\n";
+        let plain = HeaderMap::new();
+        assert_eq!(
+            decode_aws_chunked_if_needed(&plain, Bytes::from_static(literal))
+                .unwrap()
+                .as_ref(),
+            literal.as_slice()
+        );
+
+        let mut encoding = HeaderMap::new();
+        encoding.insert("content-encoding", HeaderValue::from_static("aws-chunked"));
+        assert_eq!(
+            decode_aws_chunked_if_needed(&encoding, Bytes::from_static(literal))
+                .unwrap()
+                .as_ref(),
+            b"abc".as_slice()
+        );
+
+        let mut streaming = HeaderMap::new();
+        streaming.insert(
+            "x-amz-content-sha256",
+            HeaderValue::from_static("STREAMING-AWS4-HMAC-SHA256-PAYLOAD"),
+        );
+        assert_eq!(
+            decode_aws_chunked_if_needed(&streaming, Bytes::from_static(literal))
+                .unwrap()
+                .as_ref(),
+            b"abc".as_slice()
+        );
+    }
 }
 
 // =============================================================================
@@ -3338,6 +3426,28 @@ mod tests {
         let mismatched = Bytes::from_static(b"4;chunk-signature=deadbeef\r\nabcd\r\n0\r\n\r\n");
         assert!(matches!(
             decode_aws_chunked_if_needed(&headers, mismatched),
+            Err(S3FlyError::InvalidArgument(_))
+        ));
+    }
+
+    #[test]
+    fn rejects_huge_decoded_content_length_without_preallocating_it() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-amz-content-sha256",
+            HeaderValue::from_static("STREAMING-AWS4-HMAC-SHA256-PAYLOAD"),
+        );
+        headers.insert(
+            "x-amz-decoded-content-length",
+            HeaderValue::from_str(&usize::MAX.to_string()).unwrap(),
+        );
+
+        // Valid framing of 4 bytes, but the client claims an enormous decoded
+        // length: must be a length-mismatch InvalidArgument, not an abort from
+        // Vec::with_capacity(usize::MAX).
+        let body = Bytes::from_static(b"4;chunk-signature=deadbeef\r\nabcd\r\n0\r\n\r\n");
+        assert!(matches!(
+            decode_aws_chunked_if_needed(&headers, body),
             Err(S3FlyError::InvalidArgument(_))
         ));
     }
