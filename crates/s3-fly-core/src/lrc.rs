@@ -243,6 +243,74 @@ pub fn encode_lrc(profile: LrcProfile, data: &[u8]) -> Result<LrcEncoded> {
     })
 }
 
+/// Return the exact sibling shard indices required to repair `missing_idx` using ONLY
+/// local XOR parity (zero global parity reads and zero cross-group traffic).
+///
+/// Returns `None` for global RS parity shards (`missing_idx >= k + l`) or invalid profiles.
+pub fn local_repair_group_peers(profile: LrcProfile, missing_idx: usize) -> Option<Vec<usize>> {
+    profile.validate().ok()?;
+    if missing_idx < profile.data_shards {
+        let group_idx = profile.group_for_data_shard(missing_idx)?;
+        let mut peers: Vec<usize> = profile
+            .local_group_members(group_idx)
+            .into_iter()
+            .filter(|&i| i != missing_idx)
+            .collect();
+        peers.push(profile.local_parity_index(group_idx));
+        Some(peers)
+    } else if missing_idx < profile.global_parity_start() {
+        let group_idx = missing_idx - profile.data_shards;
+        Some(profile.local_group_members(group_idx))
+    } else {
+        None
+    }
+}
+
+/// Exact rank/decodability check for `LRC(k, l, g)`.
+///
+/// Unlike flat MDS `RS(k, m)` where any `k` shards suffice, a local parity shard `L_i` is
+/// linearly dependent on its own local group's data shards. Hedged reads must check
+/// `can_decode_lrc` before cancelling remaining in-flight shard fetches so a redundant
+/// local parity does not trigger premature cancellation.
+pub fn can_decode_lrc(profile: LrcProfile, present: &[bool]) -> bool {
+    if profile.validate().is_err() || present.len() != profile.total_shards() {
+        return false;
+    }
+    let k = profile.data_shards;
+    let l = profile.local_groups;
+    let g = profile.global_parity;
+
+    if present[..k].iter().all(|&p| p) {
+        return true;
+    }
+
+    let mut data_present = present[..k].to_vec();
+    for group_idx in 0..l {
+        let members = profile.local_group_members(group_idx);
+        let lp_idx = profile.local_parity_index(group_idx);
+        if !present[lp_idx] {
+            continue;
+        }
+        let mut missing_idx = None;
+        let mut missing_count = 0usize;
+        for &m in &members {
+            if !data_present[m] {
+                missing_idx = Some(m);
+                missing_count += 1;
+            }
+        }
+        if missing_count == 1 {
+            if let Some(idx) = missing_idx {
+                data_present[idx] = true;
+            }
+        }
+    }
+
+    let remaining_missing_data = data_present.iter().filter(|&&p| !p).count();
+    let available_global = present[k + l..k + l + g].iter().filter(|&&p| p).count();
+    remaining_missing_data <= available_global
+}
+
 /// Fast local repair of a single missing shard (`missing_idx` in `0 .. k + l`) reading ONLY the
 /// surviving peers in its local group (`group_size` shards instead of `k` shards!).
 ///
@@ -534,5 +602,53 @@ mod tests {
         assert!(outcome4.used_local_repair);
         assert!(!outcome4.used_global_repair);
         assert_eq!(outcome4.data, payload);
+    }
+
+    #[test]
+    fn can_decode_lrc_rejects_linearly_dependent_subsets() {
+        let profile = LrcProfile::balanced(); // LRC(6, 2, 2): G0=[0,1,2]->L0=6, G1=[3,4,5]->L1=7, Global=[8,9]
+
+        // 6 shards present, BUT L0 (idx 6) is linearly dependent on [0,1,2] while idx 5 is missing!
+        let mut redundant = vec![false; 10];
+        for idx in [0, 1, 2, 3, 4, 6] {
+            redundant[idx] = true;
+        }
+        assert!(
+            !can_decode_lrc(profile, &redundant),
+            "6 shards with redundant L0 cannot recover missing shard 5 in group 1"
+        );
+
+        // Replacing L0 (6) with L1 (7) makes the 6-shard subset decodable via local XOR in group 1!
+        redundant[6] = false;
+        redundant[7] = true;
+        assert!(can_decode_lrc(profile, &redundant));
+
+        // 3 missing data shards across both groups (1 in G0, 2 in G1) + L0 + G0 + G1 -> decodable!
+        let mut mixed = vec![true; 10];
+        mixed[0] = false;
+        mixed[3] = false;
+        mixed[5] = false;
+        mixed[7] = false;
+        assert!(can_decode_lrc(profile, &mixed));
+
+        // Losing all 3 data shards in G0 plus both global parities is NOT decodable even with L0/L1.
+        let mut unrecoverable = vec![true; 10];
+        unrecoverable[0] = false;
+        unrecoverable[1] = false;
+        unrecoverable[2] = false;
+        unrecoverable[8] = false;
+        unrecoverable[9] = false;
+        assert!(!can_decode_lrc(profile, &unrecoverable));
+    }
+
+    #[test]
+    fn local_repair_group_peers_returns_exact_group_size_siblings() {
+        let profile = LrcProfile::balanced(); // LRC(6, 2, 2)
+        assert_eq!(local_repair_group_peers(profile, 1), Some(vec![0, 2, 6]));
+        assert_eq!(local_repair_group_peers(profile, 4), Some(vec![3, 5, 7]));
+        assert_eq!(local_repair_group_peers(profile, 6), Some(vec![0, 1, 2]));
+        assert_eq!(local_repair_group_peers(profile, 7), Some(vec![3, 4, 5]));
+        assert_eq!(local_repair_group_peers(profile, 8), None);
+        assert_eq!(local_repair_group_peers(profile, 9), None);
     }
 }

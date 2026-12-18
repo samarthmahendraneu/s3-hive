@@ -24,6 +24,7 @@ use s3_fly_core::dedup::{
 };
 use s3_fly_core::durability::{compute_realistic_durability_report, DurabilityReport};
 use s3_fly_core::erasure;
+use s3_fly_core::lrc::{self, LrcProfile};
 use s3_fly_core::placement::{
     rank_peers_for_read, select_availability_aware_nodes, select_placement_nodes,
 };
@@ -50,8 +51,29 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 use uuid::Uuid;
+
+struct InFlightGuard(Arc<AtomicUsize>);
+
+impl InFlightGuard {
+    fn enter(counter: Arc<AtomicUsize>) -> Self {
+        counter.fetch_add(1, Ordering::AcqRel);
+        Self(counter)
+    }
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+struct ShardFetchOutcome {
+    collected: Vec<Option<Vec<u8>>>,
+    detected_corruption: bool,
+    shards_fetched: usize,
+}
 
 /// Payload exchanged between nodes during Merkle-delta SWIM gossip ticks.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,6 +142,10 @@ pub struct HealReport {
     pub bit_rot_found: usize,
     pub shards_healed: usize,
     pub unrecoverable_objects: usize,
+    #[serde(default)]
+    pub lrc_local_heals: usize,
+    #[serde(default)]
+    pub repair_shard_reads: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -233,11 +259,14 @@ pub struct HiveOrganism {
     total_gc_reclaimed_bytes: AtomicU64,
     pub(crate) lazy_repairs_deferred: AtomicU64,
     pub(crate) lrc_local_heals: AtomicU64,
+    pub(crate) hedged_reads_cancelled: AtomicU64,
     pub(crate) por_audits_passed: AtomicU64,
     pub(crate) por_audits_failed: AtomicU64,
     pub(crate) total_compression_saved_bytes: AtomicU64,
     gossip_tick_count: AtomicU64,
     active_syncs: DashMap<String, ObjectSyncProgress>,
+    peer_read_delays_ms: DashMap<NodeId, u64>,
+    in_flight_shard_reads: Arc<AtomicUsize>,
 }
 
 impl HiveOrganism {
@@ -360,10 +389,13 @@ impl HiveOrganism {
             total_gc_reclaimed_bytes: AtomicU64::new(0),
             lazy_repairs_deferred: AtomicU64::new(0),
             lrc_local_heals: AtomicU64::new(0),
+            hedged_reads_cancelled: AtomicU64::new(0),
             por_audits_passed: AtomicU64::new(0),
             por_audits_failed: AtomicU64::new(0),
             total_compression_saved_bytes: AtomicU64::new(0),
             active_syncs: DashMap::new(),
+            peer_read_delays_ms: DashMap::new(),
+            in_flight_shard_reads: Arc::new(AtomicUsize::new(0)),
         });
 
         org.emit_event(
@@ -1286,6 +1318,38 @@ impl HiveOrganism {
         Ok(info)
     }
 
+    /// Chaos/profiling control: inject an artificial read delay (ms) before fetching shards
+    /// from `node_id` so hedged-read straggler cancellation can be tested and benchmarked.
+    /// Pass `0` to clear the delay for `node_id`.
+    pub fn set_peer_read_delay_ms(&self, node_id: &str, delay_ms: u64) {
+        if delay_ms == 0 {
+            self.peer_read_delays_ms.remove(node_id);
+        } else {
+            self.peer_read_delays_ms
+                .insert(node_id.to_string(), delay_ms);
+        }
+    }
+
+    /// Clear all injected per-peer read delays.
+    pub fn clear_peer_read_delays(&self) {
+        self.peer_read_delays_ms.clear();
+    }
+
+    /// Total speculative hedged shard-read tasks aborted immediately once quorum arrived.
+    pub fn hedged_reads_cancelled(&self) -> u64 {
+        self.hedged_reads_cancelled.load(Ordering::Relaxed)
+    }
+
+    /// Current number of live shard-read tasks executing inside `fetch_quorum_shards`.
+    pub fn in_flight_shard_reads(&self) -> usize {
+        self.in_flight_shard_reads.load(Ordering::Acquire)
+    }
+
+    /// Total single-shard local XOR repairs completed via LRC without global RS decoding.
+    pub fn lrc_local_heals(&self) -> u64 {
+        self.lrc_local_heals.load(Ordering::Relaxed)
+    }
+
     /// Chaos control: corrupt a real on-disk shard in an alive host to prove BLAKE3 bit-rot
     /// immunity + Reed-Solomon reconstruction + Macrophage self-repair!
     pub fn inject_bit_rot(&self) -> Result<BitRotInjectionResult> {
@@ -1852,6 +1916,16 @@ impl HiveOrganism {
                 .record_object_dedup(&dedup_scope, &dedup_chunks, original_size, comp_saved);
         }
 
+        let stripe_lrc_profile = if self.cortex.targets().prefer_lrc {
+            hybrid.strategy.to_lrc_profile().filter(|lrc| {
+                lrc.data_shards == profile.data_shards
+                    && lrc.total_shards() == profile.total_shards()
+                    && lrc.validate().is_ok()
+            })
+        } else {
+            None
+        };
+
         let mut stripes = Vec::new();
         let mut stripe_roots = Vec::new();
         let mut total_encoded_len = 0usize;
@@ -1866,6 +1940,7 @@ impl HiveOrganism {
                     0,
                     Vec::new(),
                     profile,
+                    stripe_lrc_profile,
                     enc_enabled,
                     sse_key.clone(),
                     &all_nodes,
@@ -1889,6 +1964,7 @@ impl HiveOrganism {
                         offset as u64,
                         slice,
                         profile,
+                        stripe_lrc_profile,
                         enc_enabled,
                         sse_key.clone(),
                         &all_nodes,
@@ -1994,7 +2070,8 @@ impl HiveOrganism {
         Ok(saved)
     }
 
-    /// Encode (AES-256-GCM + RS(k,m)) and parallel-scatter a single bounded stripe (default 4 MiB).
+    /// Encode (AES-256-GCM + `LRC(k,l,g)` or `RS(k,m)`) and parallel-scatter a single bounded
+    /// stripe (default 4 MiB).
     #[allow(clippy::too_many_arguments)]
     async fn encode_and_scatter_stripe(
         &self,
@@ -2005,6 +2082,7 @@ impl HiveOrganism {
         plaintext_offset: u64,
         plaintext_chunk: Vec<u8>,
         profile: ErasureProfile,
+        lrc_profile: Option<LrcProfile>,
         enc_enabled: bool,
         sse_key: SseKey,
         all_nodes: &[NodeInfo],
@@ -2012,18 +2090,36 @@ impl HiveOrganism {
         let plaintext_len = plaintext_chunk.len();
         let aad = format!("{bucket}/{key}/{version_id}#s={stripe_index}");
 
-        let (sse_nonce, encoded) = tokio::task::spawn_blocking(move || {
-            let (payload_to_encode, sse_nonce) = if enc_enabled {
-                let (ct, nonce) = sse_key.encrypt(aad.as_bytes(), &plaintext_chunk)?;
-                (ct, Some(nonce))
-            } else {
-                (plaintext_chunk, None)
-            };
-            let encoded = erasure::encode(profile, &payload_to_encode)?;
-            Ok::<_, S3FlyError>((sse_nonce, encoded))
-        })
-        .await
-        .map_err(|e| S3FlyError::Internal(format!("stripe encoding task failed: {e}")))??;
+        let (sse_nonce, shards_vec, shard_hashes, stripe_root, encoded_len) =
+            tokio::task::spawn_blocking(move || {
+                let (payload_to_encode, sse_nonce) = if enc_enabled {
+                    let (ct, nonce) = sse_key.encrypt(aad.as_bytes(), &plaintext_chunk)?;
+                    (ct, Some(nonce))
+                } else {
+                    (plaintext_chunk, None)
+                };
+                if let Some(lrc) = lrc_profile {
+                    let encoded = lrc::encode_lrc(lrc, &payload_to_encode)?;
+                    Ok::<_, S3FlyError>((
+                        sse_nonce,
+                        encoded.shards,
+                        encoded.shard_hashes,
+                        encoded.merkle_root,
+                        encoded.original_size,
+                    ))
+                } else {
+                    let encoded = erasure::encode(profile, &payload_to_encode)?;
+                    Ok::<_, S3FlyError>((
+                        sse_nonce,
+                        encoded.shards,
+                        encoded.shard_hashes,
+                        encoded.blake3_root,
+                        encoded.original_len,
+                    ))
+                }
+            })
+            .await
+            .map_err(|e| S3FlyError::Internal(format!("stripe encoding task failed: {e}")))??;
 
         let placement_key = format!("{bucket}/{key}#{version_id}#s={stripe_index}");
         let target_avail = self.cortex.targets().min_read_availability;
@@ -2049,10 +2145,10 @@ impl HiveOrganism {
         let mut futs = FuturesUnordered::new();
         let mut shard_descriptors = vec![None; profile.total_shards()];
 
-        for (idx, shard_bytes) in encoded.shards.into_iter().enumerate() {
+        for (idx, shard_bytes) in shards_vec.into_iter().enumerate() {
             let target_node = &selected[idx % selected.len()];
             let node_id = target_node.id.clone();
-            let hash = encoded.shard_hashes[idx].clone();
+            let hash = shard_hashes[idx].clone();
             let shard_len = shard_bytes.len();
             let peer = self
                 .peers
@@ -2107,10 +2203,11 @@ impl HiveOrganism {
             index: stripe_index,
             plaintext_offset,
             plaintext_len,
-            encoded_len: encoded.original_len,
+            encoded_len,
             sse_nonce,
-            blake3_root: encoded.blake3_root,
+            blake3_root: stripe_root,
             shards: shard_descriptors.into_iter().flatten().collect(),
+            lrc_profile,
         })
     }
 
@@ -2236,28 +2333,44 @@ impl HiveOrganism {
         Ok(())
     }
 
-    async fn decode_single_stripe(
+    /// Fetch the minimum decodable quorum of BLAKE3-verified shards using speculative hedged
+    /// fanout (`k + hedged_fanout`), backed by `tokio::task::JoinSet` so slow straggler tasks
+    /// are **aborted immediately** the instant quorum arrives (never detached/leaked).
+    async fn fetch_quorum_shards(
         &self,
-        meta: &ObjectMetadata,
-        stripe: &StripeDescriptor,
-        resolved_key: &str,
-        sse_key: &SseKey,
-    ) -> Result<(Vec<u8>, bool)> {
-        let profile = meta.erasure_profile;
-        let genome = self.cortex.genome();
-        let total_shards = stripe.shards.len();
-        let desired_fanout = (profile.data_shards + genome.hedged_read_fanout).min(total_shards);
+        shards: &[ShardDescriptor],
+        profile: ErasureProfile,
+        lrc_profile: Option<LrcProfile>,
+        stripe_index_for_log: Option<usize>,
+        hedged_fanout: usize,
+    ) -> ShardFetchOutcome {
+        let total_shards = shards.len();
 
         let mut shard_candidates: Vec<(usize, String, PeerHandle, f64)> = Vec::new();
-        for shard in &stripe.shards {
+        for shard in shards {
             let mut best_peer: Option<(PeerHandle, f64)> = None;
             for nid in &shard.assigned_nodes {
                 if let Some(p) = self.peers.get(nid) {
                     let info = &p.info;
                     let trust = self.immune.trust_of(&info.id);
                     if info.state == NodeState::Alive && !self.immune.is_quarantined(&info.id) {
+                        // For LRC stripes, gently prefer systematic data shards (zero-math read)
+                        // and local XOR parities over global RS parities when peers have comparable
+                        // health/RTT; slow (>20 ms) or degraded peers are still demoted by RTT/trust.
+                        let tier_weight = if let Some(lrc) = lrc_profile {
+                            if shard.index < lrc.data_shards {
+                                1.40
+                            } else if shard.index < lrc.global_parity_start() {
+                                1.20
+                            } else {
+                                1.00
+                            }
+                        } else {
+                            1.00
+                        };
                         let score = trust / (1.0 + info.ewma_rtt_ms / 10.0)
-                            * (0.4 + 0.6 * info.pheromone_score);
+                            * (0.4 + 0.6 * info.pheromone_score)
+                            * tier_weight;
                         if best_peer.as_ref().map(|(_, s)| score > *s).unwrap_or(true) {
                             best_peer = Some((p.value().clone(), score));
                         }
@@ -2268,67 +2381,192 @@ impl HiveOrganism {
                 shard_candidates.push((shard.index, shard.blake3_hash.clone(), peer, score));
             }
         }
-        shard_candidates.sort_by(|a, b| b.3.total_cmp(&a.3));
+        shard_candidates.sort_by(|a, b| {
+            b.3.total_cmp(&a.3).then_with(|| {
+                let a_is_data = a.0 < profile.data_shards;
+                let b_is_data = b.0 < profile.data_shards;
+                b_is_data.cmp(&a_is_data).then_with(|| a.0.cmp(&b.0))
+            })
+        });
 
         let mut collected: Vec<Option<Vec<u8>>> = vec![None; total_shards];
+        let mut present = vec![false; total_shards];
         let mut valid_count = 0usize;
-        let mut cursor = 0usize;
-        let mut in_flight = FuturesUnordered::new();
+        let mut shards_fetched = 0usize;
+        let mut remaining_candidates = shard_candidates;
+        let mut in_flight = JoinSet::new();
+        let has_injected_delays = !self.peer_read_delays_ms.is_empty();
 
-        while cursor < shard_candidates.len() && in_flight.len() < desired_fanout {
-            let (idx, hash, peer, _) = shard_candidates[cursor].clone();
-            cursor += 1;
-            in_flight.push(tokio::spawn(async move {
+        let pick_next_candidate =
+            |candidates: &mut Vec<(usize, String, PeerHandle, f64)>, present: &[bool]| {
+                if candidates.is_empty() {
+                    return None;
+                }
+                if let Some(lrc) = lrc_profile {
+                    // 1. If a local group has at least one missing data shard, prioritize its
+                    //    local parity (when we are already fetching beyond the initial data set
+                    //    or filling a replacement slot) and never waste I/O on a redundant local
+                    //    parity whose group data shards are already complete.
+                    if let Some(pos) = candidates.iter().position(|(idx, _, _, _)| {
+                        *idx >= lrc.data_shards
+                            && *idx < lrc.global_parity_start()
+                            && lrc
+                                .local_group_members(*idx - lrc.data_shards)
+                                .iter()
+                                .any(|&m| !present[m])
+                            && present[..lrc.data_shards].iter().any(|&p| p)
+                    }) {
+                        return Some(candidates.remove(pos));
+                    }
+                    // 2. Skip any local parity whose entire local group is already present.
+                    if let Some(pos) = candidates.iter().position(|(idx, _, _, _)| {
+                        if *idx >= lrc.data_shards && *idx < lrc.global_parity_start() {
+                            lrc.local_group_members(*idx - lrc.data_shards)
+                                .iter()
+                                .any(|&m| !present[m])
+                        } else {
+                            true
+                        }
+                    }) {
+                        return Some(candidates.remove(pos));
+                    }
+                }
+                Some(candidates.remove(0))
+            };
+
+        let spawn_next = |set: &mut JoinSet<_>,
+                          candidates: &mut Vec<(usize, String, PeerHandle, f64)>,
+                          present: &[bool]|
+         -> bool {
+            let Some((idx, hash, peer, _)) = pick_next_candidate(candidates, present) else {
+                return false;
+            };
+            let delay_ms = if has_injected_delays {
+                self.peer_read_delays_ms
+                    .get(&peer.info.id)
+                    .map(|d| *d)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            // Enter the RAII guard BEFORE spawning so even if `abort_all()` cancels the task
+            // before Tokio's first poll, dropping the future always decrements the counter.
+            let guard = InFlightGuard::enter(Arc::clone(&self.in_flight_shard_reads));
+            set.spawn(async move {
+                let _guard = guard;
+                if delay_ms > 0 {
+                    tokio::time::sleep(Duration::from_millis(delay_ms)).await;
+                }
                 let res = peer.get_shard_raw(&hash).await;
                 (idx, hash, peer.info.id.clone(), res)
-            }));
-        }
+            });
+            true
+        };
+
+        let target_in_flight = |valid_count: usize, decodable: bool| -> usize {
+            if decodable {
+                0
+            } else {
+                // Only keep `(remaining_needed + hedged_fanout)` fetches in flight at once.
+                // When `hedged_fanout == 0`, healthy reads never launch speculative extra shards;
+                // if an LRC stripe has `>= k` shards that are linearly dependent (e.g., all of
+                // group 0 + L0), `.max(1)` still requests additional independent shards.
+                let remaining_needed = profile.data_shards.saturating_sub(valid_count).max(1);
+                (remaining_needed + hedged_fanout).min(total_shards)
+            }
+        };
+
+        while in_flight.len() < target_in_flight(valid_count, false)
+            && spawn_next(&mut in_flight, &mut remaining_candidates, &present)
+        {}
+
+        let is_decodable = |present: &[bool], valid_count: usize| -> bool {
+            if let Some(lrc) = lrc_profile {
+                lrc::can_decode_lrc(lrc, present)
+            } else {
+                valid_count >= profile.data_shards
+            }
+        };
 
         let mut detected_corruption = false;
-        while let Some(joined) = in_flight.next().await {
-            if let Ok((idx, expected_hash, node_id, Ok((Some(bytes), rtt_ms)))) = joined {
-                if blake3_hex(&bytes) == expected_hash {
-                    self.immune.record_valid_shard(&node_id);
-                    self.update_peer_rtt(&node_id, rtt_ms, true);
-                    if collected[idx].is_none() {
-                        collected[idx] = Some(bytes);
-                        valid_count += 1;
-                    }
-                    if valid_count >= profile.data_shards {
-                        break;
+        while let Some(joined) = in_flight.join_next().await {
+            if let Ok((idx, expected_hash, node_id, res)) = joined {
+                shards_fetched += 1;
+                if let Ok((Some(bytes), rtt_ms)) = res {
+                    if blake3_hex(&bytes) == expected_hash {
+                        self.immune.record_valid_shard(&node_id);
+                        self.update_peer_rtt(&node_id, rtt_ms, true);
+                        if collected[idx].is_none() {
+                            collected[idx] = Some(bytes);
+                            present[idx] = true;
+                            valid_count += 1;
+                        }
+                        if is_decodable(&present, valid_count) {
+                            let cancelled = in_flight.len() as u64;
+                            in_flight.abort_all();
+                            if cancelled > 0 {
+                                self.hedged_reads_cancelled
+                                    .fetch_add(cancelled, Ordering::Relaxed);
+                            }
+                            break;
+                        }
+                    } else {
+                        detected_corruption = true;
+                        let (new_trust, quarantined) =
+                            self.immune.record_corrupted_shard(&node_id, &expected_hash);
+                        self.update_peer_trust(&node_id, new_trust, quarantined);
+                        if let Some(st_idx) = stripe_index_for_log {
+                            self.emit_event(
+                                if quarantined {
+                                    OrganismEventKind::ByzantineQuarantine
+                                } else {
+                                    OrganismEventKind::BitRotDetected
+                                },
+                                &node_id,
+                                format!(
+                                    "Shard {}.. (stripe {st_idx}) failed BLAKE3 on {node_id} (trust={new_trust:.2}); bypassing via erasure quorum",
+                                    &expected_hash[..8],
+                                ),
+                            );
+                        }
                     }
                 } else {
-                    detected_corruption = true;
-                    let (new_trust, quarantined) =
-                        self.immune.record_corrupted_shard(&node_id, &expected_hash);
-                    self.update_peer_trust(&node_id, new_trust, quarantined);
-                    self.emit_event(
-                        if quarantined {
-                            OrganismEventKind::ByzantineQuarantine
-                        } else {
-                            OrganismEventKind::BitRotDetected
-                        },
-                        &node_id,
-                        format!(
-                            "Shard {}.. (stripe {}) failed BLAKE3 on {node_id} (trust={new_trust:.2}); bypassing via RS quorum",
-                            &expected_hash[..8],
-                            stripe.index
-                        ),
-                    );
+                    self.update_peer_rtt(&node_id, 250.0, false);
                 }
-            } else if let Ok((_, _, node_id, _)) = joined {
-                self.update_peer_rtt(&node_id, 250.0, false);
             }
 
-            if valid_count < profile.data_shards && cursor < shard_candidates.len() {
-                let (idx, hash, peer, _) = shard_candidates[cursor].clone();
-                cursor += 1;
-                in_flight.push(tokio::spawn(async move {
-                    let res = peer.get_shard_raw(&hash).await;
-                    (idx, hash, peer.info.id.clone(), res)
-                }));
-            }
+            let decodable = is_decodable(&present, valid_count);
+            while !decodable
+                && in_flight.len() < target_in_flight(valid_count, false)
+                && spawn_next(&mut in_flight, &mut remaining_candidates, &present)
+            {}
         }
+
+        ShardFetchOutcome {
+            collected,
+            detected_corruption,
+            shards_fetched,
+        }
+    }
+
+    async fn decode_single_stripe(
+        &self,
+        meta: &ObjectMetadata,
+        stripe: &StripeDescriptor,
+        resolved_key: &str,
+        sse_key: &SseKey,
+    ) -> Result<(Vec<u8>, bool)> {
+        let profile = meta.erasure_profile;
+        let genome = self.cortex.genome();
+        let fetch = self
+            .fetch_quorum_shards(
+                &stripe.shards,
+                profile,
+                stripe.lrc_profile,
+                Some(stripe.index),
+                genome.hedged_read_fanout,
+            )
+            .await;
 
         let expected_hashes: Vec<String> = stripe
             .shards
@@ -2338,6 +2576,7 @@ impl HiveOrganism {
         let encoded_len = stripe.encoded_len;
         let is_encrypted = meta.encrypted;
         let sse_nonce = stripe.sse_nonce.clone();
+        let lrc_profile = stripe.lrc_profile;
         let aad = format!(
             "{}/{}/{}#s={}",
             meta.bucket,
@@ -2346,27 +2585,27 @@ impl HiveOrganism {
             stripe.index
         );
         let key_c = sse_key.clone();
+        let collected = fetch.collected;
 
         let plaintext = tokio::task::spawn_blocking(move || {
-            let outcome = erasure::decode(
-                profile,
-                encoded_len,
-                collected,
-                Some(&expected_hashes),
-            )?;
+            let raw_bytes = if let Some(lrc) = lrc_profile {
+                lrc::decode_lrc(lrc, collected, encoded_len)?.data
+            } else {
+                erasure::decode(profile, encoded_len, collected, Some(&expected_hashes))?.data
+            };
             if is_encrypted {
                 let nonce = sse_nonce
                     .as_deref()
                     .ok_or_else(|| S3FlyError::Crypto("missing stripe SSE nonce".into()))?;
-                key_c.decrypt(aad.as_bytes(), &outcome.data, nonce)
+                key_c.decrypt(aad.as_bytes(), &raw_bytes, nonce)
             } else {
-                Ok(outcome.data)
+                Ok(raw_bytes)
             }
         })
         .await
         .map_err(|e| S3FlyError::Internal(format!("stripe decode task failed: {e}")))??;
 
-        Ok((plaintext, detected_corruption))
+        Ok((plaintext, fetch.detected_corruption))
     }
 
     pub async fn get_object_for_viewer(
@@ -2436,79 +2675,21 @@ impl HiveOrganism {
             sse_nonce: meta.sse_nonce.clone(),
             blake3_root: meta.blake3_root.clone(),
             shards: meta.shards.clone(),
+            lrc_profile: None,
         };
         let profile = meta.erasure_profile;
         let genome = self.cortex.genome();
-        let total_shards = legacy_stripe.shards.len();
-        let desired_fanout = (profile.data_shards + genome.hedged_read_fanout).min(total_shards);
-
-        let mut shard_candidates: Vec<(usize, String, PeerHandle, f64)> = Vec::new();
-        for shard in &legacy_stripe.shards {
-            let mut best_peer: Option<(PeerHandle, f64)> = None;
-            for nid in &shard.assigned_nodes {
-                if let Some(p) = self.peers.get(nid) {
-                    let info = &p.info;
-                    let trust = self.immune.trust_of(&info.id);
-                    if info.state == NodeState::Alive && !self.immune.is_quarantined(&info.id) {
-                        let score = trust / (1.0 + info.ewma_rtt_ms / 10.0)
-                            * (0.4 + 0.6 * info.pheromone_score);
-                        if best_peer.as_ref().map(|(_, s)| score > *s).unwrap_or(true) {
-                            best_peer = Some((p.value().clone(), score));
-                        }
-                    }
-                }
-            }
-            if let Some((peer, score)) = best_peer {
-                shard_candidates.push((shard.index, shard.blake3_hash.clone(), peer, score));
-            }
-        }
-        shard_candidates.sort_by(|a, b| b.3.total_cmp(&a.3));
-
-        let mut collected: Vec<Option<Vec<u8>>> = vec![None; total_shards];
-        let mut valid_count = 0usize;
-        let mut cursor = 0usize;
-        let mut in_flight = FuturesUnordered::new();
-
-        while cursor < shard_candidates.len() && in_flight.len() < desired_fanout {
-            let (idx, hash, peer, _) = shard_candidates[cursor].clone();
-            cursor += 1;
-            in_flight.push(tokio::spawn(async move {
-                let res = peer.get_shard_raw(&hash).await;
-                (idx, hash, peer.info.id.clone(), res)
-            }));
-        }
-
-        let mut detected_corruption = false;
-        while let Some(joined) = in_flight.next().await {
-            if let Ok((idx, expected_hash, node_id, Ok((Some(bytes), rtt_ms)))) = joined {
-                if blake3_hex(&bytes) == expected_hash {
-                    self.immune.record_valid_shard(&node_id);
-                    self.update_peer_rtt(&node_id, rtt_ms, true);
-                    if collected[idx].is_none() {
-                        collected[idx] = Some(bytes);
-                        valid_count += 1;
-                    }
-                    if valid_count >= profile.data_shards {
-                        break;
-                    }
-                } else {
-                    detected_corruption = true;
-                    let (new_trust, quarantined) =
-                        self.immune.record_corrupted_shard(&node_id, &expected_hash);
-                    self.update_peer_trust(&node_id, new_trust, quarantined);
-                }
-            } else if let Ok((_, _, node_id, _)) = joined {
-                self.update_peer_rtt(&node_id, 250.0, false);
-            }
-            if valid_count < profile.data_shards && cursor < shard_candidates.len() {
-                let (idx, hash, peer, _) = shard_candidates[cursor].clone();
-                cursor += 1;
-                in_flight.push(tokio::spawn(async move {
-                    let res = peer.get_shard_raw(&hash).await;
-                    (idx, hash, peer.info.id.clone(), res)
-                }));
-            }
-        }
+        let fetch = self
+            .fetch_quorum_shards(
+                &legacy_stripe.shards,
+                profile,
+                None,
+                None,
+                genome.hedged_read_fanout,
+            )
+            .await;
+        let collected = fetch.collected;
+        let detected_corruption = fetch.detected_corruption;
 
         let expected_hashes: Vec<String> = meta.shards.iter().map(|s| s.blake3_hash.clone()).collect();
         let encoded_len = meta.encoded_payload_len;
@@ -2747,6 +2928,7 @@ impl HiveOrganism {
                                 offset,
                                 chunk,
                                 profile,
+                                None,
                                 enc_enabled,
                                 sse_key.clone(),
                                 &all_nodes,
@@ -2774,6 +2956,7 @@ impl HiveOrganism {
                     offset,
                     buf,
                     profile,
+                    None,
                     enc_enabled,
                     sse_key,
                     &all_nodes,
@@ -2966,8 +3149,123 @@ impl HiveOrganism {
     // Macrophage Self-Healing & Continuous Bit-Rot Scrubber
     // -------------------------------------------------------------------------
 
+    #[allow(clippy::too_many_arguments)]
+    async fn persist_healed_shard(
+        &self,
+        obj: &ObjectMetadata,
+        stripe_idx_opt: Option<usize>,
+        idx: usize,
+        shard_hash: &str,
+        bytes: &[u8],
+        corrupt_host: Option<NodeId>,
+        alive_nodes: &[NodeInfo],
+        used_in_stripe: &mut HashSet<String>,
+        used_local_lrc: bool,
+        report: &mut HealReport,
+    ) -> bool {
+        if blake3_hex(bytes) != shard_hash {
+            return false;
+        }
+        let target_id = if let Some(cid) = corrupt_host {
+            if !self.immune.is_quarantined(&cid)
+                && self
+                    .peers
+                    .get(&cid)
+                    .map(|p| {
+                        p.info.is_storage_eligible() && alive_nodes.iter().any(|node| node.id == cid)
+                    })
+                    .unwrap_or(false)
+            {
+                Some(cid)
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+        .or_else(|| {
+            alive_nodes
+                .iter()
+                .find(|n| !used_in_stripe.contains(&n.id))
+                .or_else(|| alive_nodes.get(idx % alive_nodes.len().max(1)))
+                .map(|n| n.id.clone())
+        });
+
+        let Some(tid) = target_id else {
+            return false;
+        };
+        let Some(peer) = self.peers.get(&tid).map(|p| p.value().clone()) else {
+            return false;
+        };
+        if peer.overwrite_healed_shard(shard_hash, bytes).await.is_err() {
+            return false;
+        }
+
+        if let Some(st_idx) = stripe_idx_opt {
+            let _ = self.metadata.update_stripe_shards(
+                &obj.bucket,
+                &obj.key,
+                &obj.version_id,
+                st_idx,
+                idx,
+                vec![tid.clone()],
+            );
+        } else {
+            let _ = self.metadata.update_object_shards(
+                &obj.bucket,
+                &obj.key,
+                &obj.version_id,
+                idx,
+                vec![tid.clone()],
+            );
+        }
+        used_in_stripe.insert(tid.clone());
+        report.shards_healed += 1;
+        self.total_heals.fetch_add(1, Ordering::Relaxed);
+        if used_local_lrc {
+            report.lrc_local_heals += 1;
+            self.lrc_local_heals.fetch_add(1, Ordering::Relaxed);
+        }
+        self.pace_repair_bytes(bytes.len()).await;
+        self.emit_event(
+            OrganismEventKind::ShardHealed,
+            &tid,
+            format!(
+                "Macrophage regenerated shard #{idx} ({}..) of {}/{} onto healthy host {tid}{}",
+                &shard_hash[..8],
+                obj.bucket,
+                obj.key,
+                if used_local_lrc { " [LRC local XOR]" } else { "" }
+            ),
+        );
+        true
+    }
+
+    fn shard_is_dormant_within_grace(&self, shard: &ShardDescriptor) -> (bool, i64) {
+        let grace_secs = self
+            .cortex
+            .last_constrained_decision()
+            .map(|d| d.lazy_repair_grace_secs)
+            .unwrap_or(1800) as i64;
+        let dormant = shard.assigned_nodes.iter().any(|nid| {
+            self.peers
+                .get(nid)
+                .map(|p| {
+                    p.info.device_profile.storage_role == StorageRole::Dormant
+                        && p.info
+                            .device_profile
+                            .dormant_since
+                            .map(|t| (Utc::now() - t).num_seconds() < grace_secs)
+                            .unwrap_or(true)
+                })
+                .unwrap_or(false)
+        });
+        (dormant, grace_secs)
+    }
+
     /// Scan all live objects (every stripe & legacy shard), verify BLAKE3 digest & host liveness,
-    /// reconstruct missing/corrupt/co-located shards via Reed-Solomon, and pace background repair I/O!
+    /// reconstruct missing/corrupt/co-located shards via LRC local XOR or Reed-Solomon, and pace
+    /// background repair I/O!
     pub async fn heal_swarm(&self) -> Result<HealReport> {
         // Let the active sweep publish healed shards before another sweep reads them.
         let _heal_guard = self.heal_lock.lock().await;
@@ -2984,6 +3282,8 @@ impl HiveOrganism {
             bit_rot_found: 0,
             shards_healed: 0,
             unrecoverable_objects: 0,
+            lrc_local_heals: 0,
+            repair_shard_reads: 0,
         };
 
         for obj in objects {
@@ -2995,25 +3295,27 @@ impl HiveOrganism {
             }
             let scoped_nodes;
             let alive_nodes = if self.restrict_storage_placement(&bucket, obj.storage_scope) {
-                scoped_nodes = alive_nodes.iter().filter(|node| {
-                    node.id == self.local_node_id || node.is_virtual
-                }).cloned().collect::<Vec<_>>();
+                scoped_nodes = alive_nodes
+                    .iter()
+                    .filter(|node| node.id == self.local_node_id || node.is_virtual)
+                    .cloned()
+                    .collect::<Vec<_>>();
                 scoped_nodes.as_slice()
             } else {
                 alive_nodes.as_slice()
             };
-            // Collect (stripe_index_opt, shard_slice) across all stripes or legacy single block
-            let stripe_sets: Vec<(Option<usize>, Vec<ShardDescriptor>)> = if !obj.stripes.is_empty() {
+            // Collect (stripe_index_opt, shard_slice, lrc_profile, encoded_len)
+            let stripe_sets = if !obj.stripes.is_empty() {
                 obj.stripes
                     .iter()
-                    .map(|st| (Some(st.index), st.shards.clone()))
-                    .collect()
+                    .map(|st| (Some(st.index), st.shards.clone(), st.lrc_profile, st.encoded_len))
+                    .collect::<Vec<_>>()
             } else {
-                vec![(None, obj.shards.clone())]
+                vec![(None, obj.shards.clone(), None, obj.encoded_payload_len)]
             };
 
             let mut object_unrecoverable = false;
-            for (stripe_idx_opt, shard_list) in stripe_sets {
+            for (stripe_idx_opt, shard_list, lrc_profile_opt, encoded_len) in stripe_sets {
                 let total = shard_list.len();
                 if total == 0 {
                     continue;
@@ -3037,6 +3339,7 @@ impl HiveOrganism {
                         if peer.info.state != NodeState::Alive || self.immune.is_quarantined(nid) {
                             continue;
                         }
+                        report.repair_shard_reads += 1;
                         if let Ok((Some(bytes), rtt)) = peer.get_shard_raw(&shard.blake3_hash).await
                         {
                             if blake3_hex(&bytes) == shard.blake3_hash {
@@ -3056,28 +3359,8 @@ impl HiveOrganism {
                     }
 
                     if !found_valid {
-                        // Risk-based lazy repair (TotalRecall): if the assigned peer is temporarily
-                        // Dormant within the optimizer's grace window AND no bit-rot was observed
-                        // AND enough healthy shards survive, defer rebuild to save residential upload!
-                        let grace_secs = self
-                            .cortex
-                            .last_constrained_decision()
-                            .map(|d| d.lazy_repair_grace_secs)
-                            .unwrap_or(1800) as i64;
-                        let dormant_within_grace = bit_rot_host.is_none()
-                            && shard.assigned_nodes.iter().any(|nid| {
-                                self.peers
-                                    .get(nid)
-                                    .map(|p| {
-                                        p.info.device_profile.storage_role == StorageRole::Dormant
-                                            && p.info
-                                                .device_profile
-                                                .dormant_since
-                                                .map(|t| (Utc::now() - t).num_seconds() < grace_secs)
-                                                .unwrap_or(true)
-                                    })
-                                    .unwrap_or(false)
-                            });
+                        let (dormant, grace_secs) = self.shard_is_dormant_within_grace(shard);
+                        let dormant_within_grace = bit_rot_host.is_none() && dormant;
                         let surviving_so_far = slots.iter().filter(|s| s.is_some()).count();
                         if dormant_within_grace && surviving_so_far > obj.erasure_profile.data_shards {
                             self.lazy_repairs_deferred.fetch_add(1, Ordering::Relaxed);
@@ -3107,83 +3390,419 @@ impl HiveOrganism {
                     continue;
                 }
 
-                match erasure::heal_shards(obj.erasure_profile, slots, &expected_hashes) {
-                    Ok((reconstructed, _)) => {
-                        let mut used_in_stripe: HashSet<String> = shard_list
-                            .iter()
-                            .flat_map(|s| s.assigned_nodes.iter().cloned())
-                            .collect();
-                        for (idx, corrupt_host) in needs_heal {
-                            let shard_hash = &expected_hashes[idx];
-                            let bytes = &reconstructed[idx];
-                            let target_id = if let Some(cid) = corrupt_host {
-                                if !self.immune.is_quarantined(&cid)
-                                    && self
-                                        .peers
-                                        .get(&cid)
-                                        .map(|p| p.info.is_storage_eligible()
-                                            && alive_nodes.iter().any(|node| node.id == cid))
-                                        .unwrap_or(false)
-                                {
-                                    Some(cid)
-                                } else {
-                                    None
-                                }
-                            } else {
-                                None
-                            }
-                            .or_else(|| {
-                                alive_nodes
-                                    .iter()
-                                    .find(|n| !used_in_stripe.contains(&n.id))
-                                    .or_else(|| alive_nodes.get(idx % alive_nodes.len().max(1)))
-                                    .map(|n| n.id.clone())
-                            });
+                let mut used_in_stripe: HashSet<String> = shard_list
+                    .iter()
+                    .flat_map(|s| s.assigned_nodes.iter().cloned())
+                    .collect();
 
-                            if let Some(tid) = target_id {
-                                let target_peer = self.peers.get(&tid).map(|p| p.value().clone());
-                                if let Some(peer) = target_peer {
-                                    if peer.overwrite_healed_shard(shard_hash, bytes).await.is_ok()
+                if let Some(lrc) = lrc_profile_opt {
+                    let missing_slots: Vec<usize> = slots
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, s)| s.is_none().then_some(i))
+                        .collect();
+
+                    if missing_slots.is_empty() {
+                        // Only co-located shards need relocation; bytes are already verified in `slots`.
+                        for (idx, corrupt_host) in needs_heal {
+                            if let Some(bytes) = slots[idx].as_deref() {
+                                self.persist_healed_shard(
+                                    &obj,
+                                    stripe_idx_opt,
+                                    idx,
+                                    &expected_hashes[idx],
+                                    bytes,
+                                    corrupt_host,
+                                    alive_nodes,
+                                    &mut used_in_stripe,
+                                    false,
+                                    &mut report,
+                                )
+                                .await;
+                            }
+                        }
+                        continue;
+                    }
+
+                    if missing_slots.len() == 1 && missing_slots[0] < lrc.global_parity_start() {
+                        let m_idx = missing_slots[0];
+                        if let Ok((repaired, _)) = lrc::repair_single_shard_local(lrc, m_idx, &slots)
+                        {
+                            slots[m_idx] = Some(repaired);
+                            for (idx, corrupt_host) in needs_heal {
+                                if let Some(bytes) = slots[idx].as_deref() {
+                                    let is_local = idx == m_idx;
+                                    self.persist_healed_shard(
+                                        &obj,
+                                        stripe_idx_opt,
+                                        idx,
+                                        &expected_hashes[idx],
+                                        bytes,
+                                        corrupt_host,
+                                        alive_nodes,
+                                        &mut used_in_stripe,
+                                        is_local,
+                                        &mut report,
+                                    )
+                                    .await;
+                                }
+                            }
+                            continue;
+                        }
+                    }
+
+                    match lrc::heal_lrc_shards(lrc, slots, encoded_len) {
+                        Ok((reconstructed, _, was_local_only)) => {
+                            for (idx, corrupt_host) in needs_heal {
+                                let is_local = was_local_only && missing_slots.contains(&idx);
+                                self.persist_healed_shard(
+                                    &obj,
+                                    stripe_idx_opt,
+                                    idx,
+                                    &expected_hashes[idx],
+                                    &reconstructed[idx],
+                                    corrupt_host,
+                                    alive_nodes,
+                                    &mut used_in_stripe,
+                                    is_local,
+                                    &mut report,
+                                )
+                                .await;
+                            }
+                        }
+                        Err(_) => {
+                            object_unrecoverable = true;
+                        }
+                    }
+                } else {
+                    match erasure::heal_shards(obj.erasure_profile, slots, &expected_hashes) {
+                        Ok((reconstructed, _)) => {
+                            for (idx, corrupt_host) in needs_heal {
+                                self.persist_healed_shard(
+                                    &obj,
+                                    stripe_idx_opt,
+                                    idx,
+                                    &expected_hashes[idx],
+                                    &reconstructed[idx],
+                                    corrupt_host,
+                                    alive_nodes,
+                                    &mut used_in_stripe,
+                                    false,
+                                    &mut report,
+                                )
+                                .await;
+                            }
+                        }
+                        Err(_) => {
+                            object_unrecoverable = true;
+                        }
+                    }
+                }
+            }
+            if object_unrecoverable {
+                report.unrecoverable_objects += 1;
+            }
+        }
+
+        Ok(report)
+    }
+
+    /// Targeted churn repair: repairs only shards assigned to offline/quarantined peers without
+    /// scrubbing healthy stripes.
+    ///
+    /// - For `LRC(k, l, g)` stripes with a single unavailable data or local-parity shard, fetches
+    ///   **only** the `k / l` local-group sibling shards (e.g. **3 shards** for `LRC(6, 2, 2)` vs
+    ///   **6 shards** for `RS(6, 4)` — a 50% reduction in network repair traffic!).
+    /// - For flat `RS(k, m)` stripes or multi-shard churn, fetches only the minimum decodable
+    ///   quorum using `fetch_quorum_shards`.
+    pub async fn repair_unavailable_shards(&self) -> Result<HealReport> {
+        let _heal_guard = self.heal_lock.lock().await;
+        let objects = self.metadata.all_live_objects();
+        let all_nodes = self.list_nodes();
+        let alive_nodes: Vec<NodeInfo> = all_nodes
+            .into_iter()
+            .filter(|n| n.is_storage_eligible())
+            .collect();
+
+        let mut report = HealReport {
+            objects_scanned: objects.len(),
+            shards_checked: 0,
+            bit_rot_found: 0,
+            shards_healed: 0,
+            unrecoverable_objects: 0,
+            lrc_local_heals: 0,
+            repair_shard_reads: 0,
+        };
+
+        for obj in objects {
+            let Ok(bucket) = self.require_local_bucket_access(&obj.bucket) else {
+                continue;
+            };
+            if !self.can_access_hive_object(&obj) {
+                continue;
+            }
+            let scoped_nodes;
+            let alive_nodes = if self.restrict_storage_placement(&bucket, obj.storage_scope) {
+                scoped_nodes = alive_nodes
+                    .iter()
+                    .filter(|node| node.id == self.local_node_id || node.is_virtual)
+                    .cloned()
+                    .collect::<Vec<_>>();
+                scoped_nodes.as_slice()
+            } else {
+                alive_nodes.as_slice()
+            };
+
+            let stripe_sets = if !obj.stripes.is_empty() {
+                obj.stripes
+                    .iter()
+                    .map(|st| (Some(st.index), st.shards.clone(), st.lrc_profile, st.encoded_len))
+                    .collect::<Vec<_>>()
+            } else {
+                vec![(None, obj.shards.clone(), None, obj.encoded_payload_len)]
+            };
+
+            let mut object_unrecoverable = false;
+            for (stripe_idx_opt, shard_list, lrc_profile_opt, encoded_len) in stripe_sets {
+                let total = shard_list.len();
+                if total == 0 {
+                    continue;
+                }
+
+                let mut unavailable_indices: Vec<usize> = Vec::new();
+                let mut available_count = 0usize;
+                for shard in &shard_list {
+                    let has_live_holder = shard.assigned_nodes.iter().any(|nid| {
+                        self.peers
+                            .get(nid)
+                            .map(|p| {
+                                p.info.state == NodeState::Alive && !self.immune.is_quarantined(nid)
+                            })
+                            .unwrap_or(false)
+                    });
+                    if has_live_holder {
+                        available_count += 1;
+                    } else {
+                        unavailable_indices.push(shard.index);
+                    }
+                }
+
+                if unavailable_indices.is_empty() {
+                    continue;
+                }
+                let unavailable_set: HashSet<usize> = unavailable_indices.iter().copied().collect();
+
+                // Honor dormant lazy-repair grace window when sufficient shards survive
+                let mut to_repair: Vec<usize> = Vec::new();
+                for idx in unavailable_indices {
+                    let shard = &shard_list[idx];
+                    let (dormant, grace_secs) = self.shard_is_dormant_within_grace(shard);
+                    if dormant && available_count > obj.erasure_profile.data_shards {
+                        self.lazy_repairs_deferred.fetch_add(1, Ordering::Relaxed);
+                        self.emit_event(
+                            OrganismEventKind::LazyRepairDeferred,
+                            &self.local_node_id,
+                            format!(
+                                "Lazy repair deferred shard #{} of {}/{} (peer dormant within {}m grace window)",
+                                shard.index,
+                                obj.bucket,
+                                obj.key,
+                                grace_secs / 60
+                            ),
+                        );
+                    } else {
+                        to_repair.push(idx);
+                    }
+                }
+                if to_repair.is_empty() {
+                    continue;
+                }
+
+                let expected_hashes: Vec<String> =
+                    shard_list.iter().map(|s| s.blake3_hash.clone()).collect();
+                let mut used_in_stripe: HashSet<String> = shard_list
+                    .iter()
+                    .flat_map(|s| s.assigned_nodes.iter().cloned())
+                    .collect();
+
+                // Fast path: LRC independent local-group XOR repair!
+                // Handles both 1-shard loss (3 reads for LRC(6,2,2), 50% savings vs RS(6,4)) AND
+                // simultaneous single-shard losses in disjoint local groups (3 reads per group,
+                // zero global RS math).
+                if let Some(lrc) = lrc_profile_opt {
+                    let all_locally_repairable = to_repair.iter().all(|&m_idx| {
+                        lrc::local_repair_group_peers(lrc, m_idx)
+                            .map(|peers| peers.iter().all(|p| !unavailable_set.contains(p)))
+                            .unwrap_or(false)
+                    });
+
+                    if all_locally_repairable {
+                        let mut slots: Vec<Option<Vec<u8>>> = vec![None; total];
+                        let mut local_healed = 0usize;
+                        for &m_idx in &to_repair {
+                            let Some(group_peers) = lrc::local_repair_group_peers(lrc, m_idx) else {
+                                break;
+                            };
+                            let mut group_ok = true;
+                            for peer_shard_idx in group_peers {
+                                if slots[peer_shard_idx].is_some() {
+                                    continue;
+                                }
+                                let shard = &shard_list[peer_shard_idx];
+                                report.shards_checked += 1;
+                                let mut fetched = false;
+                                for nid in &shard.assigned_nodes {
+                                    let Some(peer) =
+                                        self.peers.get(nid).map(|p| p.value().clone())
+                                    else {
+                                        continue;
+                                    };
+                                    if peer.info.state != NodeState::Alive
+                                        || self.immune.is_quarantined(nid)
                                     {
-                                        if let Some(st_idx) = stripe_idx_opt {
-                                            let _ = self.metadata.update_stripe_shards(
-                                                &obj.bucket,
-                                                &obj.key,
-                                                &obj.version_id,
-                                                st_idx,
-                                                idx,
-                                                vec![tid.clone()],
-                                            );
-                                        } else {
-                                            let _ = self.metadata.update_object_shards(
-                                                &obj.bucket,
-                                                &obj.key,
-                                                &obj.version_id,
-                                                idx,
-                                                vec![tid.clone()],
-                                            );
-                                        }
-                                        used_in_stripe.insert(tid.clone());
-                                        report.shards_healed += 1;
-                                        self.total_heals.fetch_add(1, Ordering::Relaxed);
-                                        self.pace_repair_bytes(bytes.len()).await;
-                                        self.emit_event(
-                                            OrganismEventKind::ShardHealed,
-                                            &tid,
-                                            format!(
-                                                "Macrophage regenerated shard #{idx} ({}..) of {}/{} onto healthy host {tid}",
-                                                &shard_hash[..8],
-                                                obj.bucket,
-                                                obj.key
-                                            ),
-                                        );
+                                        continue;
                                     }
+                                    report.repair_shard_reads += 1;
+                                    if let Ok((Some(bytes), rtt)) =
+                                        peer.get_shard_raw(&shard.blake3_hash).await
+                                    {
+                                        if blake3_hex(&bytes) == shard.blake3_hash {
+                                            self.update_peer_rtt(nid, rtt, true);
+                                            slots[peer_shard_idx] = Some(bytes);
+                                            fetched = true;
+                                            break;
+                                        } else {
+                                            report.bit_rot_found += 1;
+                                            let (new_trust, quarantined) = self
+                                                .immune
+                                                .record_corrupted_shard(nid, &shard.blake3_hash);
+                                            self.update_peer_trust(nid, new_trust, quarantined);
+                                        }
+                                    }
+                                }
+                                if !fetched {
+                                    group_ok = false;
+                                    break;
+                                }
+                            }
+
+                            if !group_ok {
+                                break;
+                            }
+                            let slots_snapshot = slots.clone();
+                            let repaired_res = tokio::task::spawn_blocking(move || {
+                                lrc::repair_single_shard_local(lrc, m_idx, &slots_snapshot)
+                            })
+                            .await
+                            .map_err(|e| {
+                                S3FlyError::Internal(format!("LRC local repair task failed: {e}"))
+                            })?;
+
+                            if let Ok((repaired, _)) = repaired_res {
+                                if self
+                                    .persist_healed_shard(
+                                        &obj,
+                                        stripe_idx_opt,
+                                        m_idx,
+                                        &expected_hashes[m_idx],
+                                        &repaired,
+                                        None,
+                                        alive_nodes,
+                                        &mut used_in_stripe,
+                                        true,
+                                        &mut report,
+                                    )
+                                    .await
+                                {
+                                    slots[m_idx] = Some(repaired);
+                                    local_healed += 1;
                                 }
                             }
                         }
+
+                        if local_healed == to_repair.len() {
+                            continue;
+                        }
                     }
-                    Err(_) => {
-                        object_unrecoverable = true;
+                }
+
+                // General quorum repair path: fetch minimum decodable quorum (zero speculative
+                // extra reads so background repair minimizes residential upload traffic).
+                let fetch = self
+                    .fetch_quorum_shards(
+                        &shard_list,
+                        obj.erasure_profile,
+                        lrc_profile_opt,
+                        stripe_idx_opt,
+                        0,
+                    )
+                    .await;
+                report.shards_checked += fetch.shards_fetched;
+                report.repair_shard_reads += fetch.shards_fetched;
+                if fetch.detected_corruption {
+                    report.bit_rot_found += 1;
+                }
+
+                let slots = fetch.collected;
+                if let Some(lrc) = lrc_profile_opt {
+                    let healed_res = tokio::task::spawn_blocking(move || {
+                        lrc::heal_lrc_shards(lrc, slots, encoded_len)
+                    })
+                    .await
+                    .map_err(|e| S3FlyError::Internal(format!("LRC heal task failed: {e}")))?;
+
+                    match healed_res {
+                        Ok((reconstructed, _, was_local_only)) => {
+                            for idx in to_repair {
+                                self.persist_healed_shard(
+                                    &obj,
+                                    stripe_idx_opt,
+                                    idx,
+                                    &expected_hashes[idx],
+                                    &reconstructed[idx],
+                                    None,
+                                    alive_nodes,
+                                    &mut used_in_stripe,
+                                    was_local_only,
+                                    &mut report,
+                                )
+                                .await;
+                            }
+                        }
+                        Err(_) => {
+                            object_unrecoverable = true;
+                        }
+                    }
+                } else {
+                    let profile = obj.erasure_profile;
+                    let hashes_clone = expected_hashes.clone();
+                    let healed_res = tokio::task::spawn_blocking(move || {
+                        erasure::heal_shards(profile, slots, &hashes_clone)
+                    })
+                    .await
+                    .map_err(|e| S3FlyError::Internal(format!("RS heal task failed: {e}")))?;
+
+                    match healed_res {
+                        Ok((reconstructed, _)) => {
+                            for idx in to_repair {
+                                self.persist_healed_shard(
+                                    &obj,
+                                    stripe_idx_opt,
+                                    idx,
+                                    &expected_hashes[idx],
+                                    &reconstructed[idx],
+                                    None,
+                                    alive_nodes,
+                                    &mut used_in_stripe,
+                                    false,
+                                    &mut report,
+                                )
+                                .await;
+                            }
+                        }
+                        Err(_) => {
+                            object_unrecoverable = true;
+                        }
                     }
                 }
             }
@@ -6863,6 +7482,278 @@ mod tests {
         let ov_after = overviews_after.iter().find(|o| o.group.id == group_id).unwrap();
         assert!(!ov_after.group.devices["fresh-phone"].online);
         assert_eq!(ov_after.group.devices.values().filter(|d| d.online).count(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn hedged_read_cancels_slow_straggler_tasks_upon_quorum() {
+        let dir = std::env::temp_dir().join(format!("s3-fly-hedge-cancel-{}", Uuid::new_v4()));
+        let hive = HiveOrganism::boot(
+            &dir,
+            "bee-queen",
+            "127.0.0.1:9300",
+            "az-alpha",
+            9,
+            "hedge-test-secret",
+            SigV4Credentials::default(),
+        )
+        .unwrap();
+        hive.set_local_device_profile(DeviceProfile::preset(
+            DeviceClass::LinuxServerNas,
+            "Primary bench host",
+            1.0,
+        ));
+        hive.cortex.set_hedged_read_fanout(2);
+        hive.create_bucket("hedge-lab").unwrap();
+
+        // 320 KiB video payload -> encoded with LRC(6, 2, 2) on 10-node fleet
+        let lrc_payload = Bytes::from(
+            (0..320 * 1024usize)
+                .map(|i| ((i.wrapping_mul(31) ^ (i >> 3)) & 0xFF) as u8)
+                .collect::<Vec<u8>>(),
+        );
+        let lrc_meta = hive
+            .put_object(
+                "hedge-lab",
+                "clips/sample.mp4",
+                lrc_payload.clone(),
+                "video/mp4".into(),
+                BTreeMap::new(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(lrc_meta.stripes[0].lrc_profile, Some(LrcProfile::balanced()));
+
+        // Inject 2-second straggler latency on 2 hosts holding data shards 0 and 3 (one per group)
+        let slow_node_a = lrc_meta.stripes[0].shards[0].assigned_nodes[0].clone();
+        let slow_node_b = lrc_meta.stripes[0].shards[3].assigned_nodes[0].clone();
+        hive.set_peer_read_delay_ms(&slow_node_a, 2_000);
+        hive.set_peer_read_delay_ms(&slow_node_b, 2_000);
+
+        hive.cache.invalidate_prefix("hedge-lab/");
+        let started = Instant::now();
+        let (_, recovered) = hive
+            .get_object("hedge-lab", "clips/sample.mp4", None)
+            .await
+            .unwrap();
+        let elapsed = started.elapsed();
+
+        assert_eq!(recovered, lrc_payload);
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "hedged read should bypass 2000ms stragglers via LRC parities, took {elapsed:?}"
+        );
+        assert!(
+            hive.hedged_reads_cancelled() >= 2,
+            "expected >= 2 cancelled straggler tasks, got {}",
+            hive.hedged_reads_cancelled()
+        );
+        // Yield briefly so Tokio finishes dropping aborted JoinSet tasks
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(
+            hive.in_flight_shard_reads(),
+            0,
+            "all aborted hedged straggler tasks must terminate immediately with zero leaks"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn lrc_hedged_read_survives_linearly_dependent_local_parity_ordering() {
+        let dir = std::env::temp_dir().join(format!("s3-fly-lrc-rank-{}", Uuid::new_v4()));
+        let hive = HiveOrganism::boot(
+            &dir,
+            "bee-queen",
+            "127.0.0.1:9301",
+            "az-alpha",
+            9,
+            "lrc-rank-secret",
+            SigV4Credentials::default(),
+        )
+        .unwrap();
+        hive.set_local_device_profile(DeviceProfile::preset(
+            DeviceClass::LinuxServerNas,
+            "Primary rank host",
+            1.0,
+        ));
+        hive.cortex.set_hedged_read_fanout(2);
+        hive.create_bucket("rank-lab").unwrap();
+
+        let payload = Bytes::from(
+            (0..300 * 1024usize)
+                .map(|i| ((i.wrapping_mul(17) + 11) & 0xFF) as u8)
+                .collect::<Vec<u8>>(),
+        );
+        let meta = hive
+            .put_object(
+                "rank-lab",
+                "movies/rank-test.mp4",
+                payload.clone(),
+                "video/mp4".into(),
+                BTreeMap::new(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(meta.stripes[0].lrc_profile, Some(LrcProfile::balanced()));
+
+        // Force [D0, D1, D2, D3, D4, L0(idx 6)] = 6 shards to arrive immediately,
+        // L1(idx 7) at 25ms, and D5(idx 5) + global parities at 2000ms.
+        // Without `can_decode_lrc`, arriving at valid_count == 6 with redundant L0 would
+        // prematurely abort L1 and fail decoding!
+        let shards = &meta.stripes[0].shards;
+        hive.set_peer_read_delay_ms(&shards[5].assigned_nodes[0], 2_000);
+        hive.set_peer_read_delay_ms(&shards[7].assigned_nodes[0], 25);
+        hive.set_peer_read_delay_ms(&shards[8].assigned_nodes[0], 2_000);
+        hive.set_peer_read_delay_ms(&shards[9].assigned_nodes[0], 2_000);
+
+        hive.cache.invalidate_prefix("rank-lab/");
+        let started = Instant::now();
+        let (_, recovered) = hive
+            .get_object("rank-lab", "movies/rank-test.mp4", None)
+            .await
+            .unwrap();
+        let elapsed = started.elapsed();
+
+        assert_eq!(recovered, payload);
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "should wait for L1 (25ms) and cancel 2000ms D5, took {elapsed:?}"
+        );
+        assert!(hive.hedged_reads_cancelled() >= 1);
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert_eq!(hive.in_flight_shard_reads(), 0);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn lrc_single_shard_churn_repair_halves_network_reads_vs_rs() {
+        let dir = std::env::temp_dir().join(format!("s3-fly-lrc-repair-{}", Uuid::new_v4()));
+        let hive = HiveOrganism::boot(
+            &dir,
+            "bee-queen",
+            "127.0.0.1:9302",
+            "az-alpha",
+            9,
+            "lrc-repair-secret",
+            SigV4Credentials::default(),
+        )
+        .unwrap();
+        hive.set_local_device_profile(DeviceProfile::preset(
+            DeviceClass::LinuxServerNas,
+            "Primary repair host",
+            1.0,
+        ));
+        hive.set_repair_budget_bps(0); // unthrottled for deterministic test speed
+        hive.create_bucket("repair-lab").unwrap();
+
+        let payload = Bytes::from(
+            (0..320 * 1024usize)
+                .map(|i| ((i.wrapping_mul(53) ^ (i >> 5)) & 0xFF) as u8)
+                .collect::<Vec<u8>>(),
+        );
+
+        // 1. Write an LRC(6, 2, 2) object (video/mp4 with prefer_lrc = true)
+        let lrc_meta = hive
+            .put_object(
+                "repair-lab",
+                "media/drone.mp4",
+                payload.clone(),
+                "video/mp4".into(),
+                BTreeMap::new(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(lrc_meta.stripes[0].lrc_profile, Some(LrcProfile::balanced()));
+
+        // Kill the single peer holding LRC data shard #1 -> targeted repair must read ONLY 3 shards!
+        let lrc_dead_host = lrc_meta.stripes[0].shards[1].assigned_nodes[0].clone();
+        hive.kill_node(&lrc_dead_host).unwrap();
+        let lrc_report = hive.repair_unavailable_shards().await.unwrap();
+        assert_eq!(lrc_report.shards_healed, 1);
+        assert_eq!(lrc_report.lrc_local_heals, 1);
+        assert_eq!(
+            lrc_report.repair_shard_reads, 3,
+            "LRC(6,2,2) single-shard repair must read exactly 3 local-group peers"
+        );
+        assert_eq!(hive.lrc_local_heals(), 1);
+        hive.revive_node(&lrc_dead_host).unwrap();
+
+        // Verify byte-exact recovery after repair
+        hive.cache.invalidate_prefix("repair-lab/");
+        let (_, lrc_out) = hive
+            .get_object("repair-lab", "media/drone.mp4", None)
+            .await
+            .unwrap();
+        assert_eq!(lrc_out, payload);
+
+        // 2. Delete LRC object and write an identical-size RS(6, 4) object (prefer_lrc = false)
+        hive.delete_object("repair-lab", "media/drone.mp4", None, "test")
+            .unwrap();
+        let mut targets = hive.cortex.targets();
+        targets.prefer_lrc = false;
+        hive.set_optimization_targets(targets);
+
+        let rs_meta = hive
+            .put_object(
+                "repair-lab",
+                "media/drone-rs.mp4",
+                payload.clone(),
+                "video/mp4".into(),
+                BTreeMap::new(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(rs_meta.stripes[0].lrc_profile, None);
+
+        // Kill the single peer holding RS data shard #1 -> targeted repair must read 6 shards!
+        let rs_dead_host = rs_meta.stripes[0].shards[1].assigned_nodes[0].clone();
+        hive.kill_node(&rs_dead_host).unwrap();
+        let rs_report = hive.repair_unavailable_shards().await.unwrap();
+        assert_eq!(rs_report.shards_healed, 1);
+        assert_eq!(rs_report.lrc_local_heals, 0);
+        assert_eq!(
+            rs_report.repair_shard_reads, 6,
+            "RS(6,4) single-shard repair must read k=6 surviving shards (2x LRC)"
+        );
+        hive.revive_node(&rs_dead_host).unwrap();
+
+        // Verify full bit-rot scrub (`heal_swarm`) also handles LRC stripes cleanly
+        let mut targets2 = hive.cortex.targets();
+        targets2.prefer_lrc = true;
+        hive.set_optimization_targets(targets2);
+        let lrc2 = hive
+            .put_object(
+                "repair-lab",
+                "media/scrub-lrc.mp4",
+                payload.clone(),
+                "video/mp4".into(),
+                BTreeMap::new(),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(lrc2.stripes[0].lrc_profile, Some(LrcProfile::balanced()));
+        let scrub_dead_a = lrc2.stripes[0].shards[0].assigned_nodes[0].clone();
+        let scrub_dead_b = lrc2.stripes[0].shards[4].assigned_nodes[0].clone();
+        hive.kill_node(&scrub_dead_a).unwrap();
+        hive.kill_node(&scrub_dead_b).unwrap();
+        let scrub_report = hive.heal_swarm().await.unwrap();
+        assert!(scrub_report.shards_healed >= 2);
+        assert_eq!(scrub_report.unrecoverable_objects, 0);
+
+        hive.cache.invalidate_prefix("repair-lab/");
+        let (_, lrc2_out) = hive
+            .get_object("repair-lab", "media/scrub-lrc.mp4", None)
+            .await
+            .unwrap();
+        assert_eq!(lrc2_out, payload);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

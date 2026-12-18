@@ -4,6 +4,30 @@ Automated maintenance entries for `samarthmahendraneu/s3-hive`.
 
 ---
 
+## 2026-12-18 — Swarm Hedged Read Cancellation (`JoinSet`), End-to-End LRC Local Churn Repair & Profiler
+- **Branch**: `auto/2026-12-18-swarm-hedged-cancel-lrc-repair`
+- **Summary**:
+  - **True Hedged Read Cancellation (`crates/s3-fly-swarm/src/organism.rs`, `v3_ops.rs`, `crates/s3-fly-cortex/src/lib.rs`)**:
+    - Replaced detached `FuturesUnordered<JoinHandle<_>>` shard-fetch loops in both `decode_single_stripe` and legacy `get_object_for_viewer` with a unified `fetch_quorum_shards` helper backed by `tokio::task::JoinSet`. Dropping a `JoinHandle` previously detached slow straggler tasks to run until timeout; `JoinSet::abort_all()` + RAII `InFlightGuard` now aborts every remaining straggler task the instant quorum arrives (0 leaked tasks).
+    - Fixed fanout refill accounting (`remaining_needed.max(1) + hedged_fanout`) discovered during profiling, ensuring `hedged_read_fanout = 0` launches zero speculative extra reads on healthy paths while `hedged_read_fanout = 2` cleanly bypasses slow stragglers.
+    - Added `hedged_reads_cancelled` telemetry (`HiveOrganism::hedged_reads_cancelled()`, `V3EngineStatus::hedged_reads_cancelled`), `in_flight_shard_reads()`, `set_peer_read_delay_ms()` / `clear_peer_read_delays()` profiling hooks, and `AiCortex::set_hedged_read_fanout()`.
+  - **LRC Rank-Aware Decoding & Targeted Single-Shard Local Churn Repair (`crates/s3-fly-core/src/lrc.rs`, `types.rs`, `crates/s3-fly-swarm/src/organism.rs`)**:
+    - Added `lrc::can_decode_lrc` (preventing premature hedged-read cancellation on linearly-dependent local-parity subsets such as `[D0, D1, D2, L0, D3, D4]`) and `lrc::local_repair_group_peers` (identifying the exact `k / l` local-group sibling shards needed for XOR repair).
+    - Added backwards-compatible `#[serde(default, skip_serializing_if = "Option::is_none")] lrc_profile: Option<LrcProfile>` on `StripeDescriptor`, wired `LRC(k,l,g)` encoding/decoding in `encode_and_scatter_stripe` / `decode_single_stripe` when `prefer_lrc` and hybrid policy select a matching LRC shape (e.g., `LRC(6, 2, 2)` on 10-host fleets), upgraded `heal_swarm` for LRC stripes, and added targeted `repair_unavailable_shards()` realizing independent single- and cross-group local XOR repair (`HealReport::lrc_local_heals`, `HealReport::repair_shard_reads`).
+  - **Reproducible Profiler & Regression Tests (`crates/s3-fly-swarm/examples/bench_hedged_lrc_churn.rs`, `organism.rs`, `lrc.rs`)**:
+    - Added 5 unit/regression tests (`can_decode_lrc_rejects_linearly_dependent_subsets`, `local_repair_group_peers_returns_exact_group_size_siblings`, `hedged_read_cancels_slow_straggler_tasks_upon_quorum`, `lrc_hedged_read_survives_linearly_dependent_local_parity_ordering`, `lrc_single_shard_churn_repair_halves_network_reads_vs_rs`).
+    - Measured on 4.00 MiB stripes across a 10-host mesh (`cargo run --release --locked -p s3-fly-swarm --example bench_hedged_lrc_churn`):
+      - **Hedged Read Cancellation (2×120 ms stragglers)**: `fanout = 0` `p99 = 174.29 ms` (`0` cancelled) vs `fanout = 2` `p99 = 28.57 ms` (**83.6% p99 reduction**, `16/16` straggler tasks aborted, `0` leaked).
+      - **Churn Repair (4 MiB stripe)**: `LRC(6,2,2)` 1-peer single shard read **3 shards (`2.00 MiB`, `11.49 ms`, 1 local LRC heal)** vs `RS(6,4)` **6 shards (`4.00 MiB`, `21.28 ms`)** — **50.0% network repair traffic reduction** (`LRC(6,2,2)` 2-peer cross-group repaired **2 shards** in **6 reads / `4.00 MiB` / `19.01 ms`** via 2 independent local XOR heals).
+- **Verification**:
+  - `cargo test --locked -p s3-fly-core -p s3-fly-storage -p s3-fly-immune -p s3-fly-cortex -p s3-fly-swarm -p s3-fly-sim -p s3-fly-server -p s3-hive`: **107 passed, 0 failed** (`core` 35, `cortex` 2, `immune` 2, `server` lib 20 + `s3_api` 13, `sim` 1, `storage` 13, `swarm` 21, `s3-hive` 0).
+  - `cargo test --locked -p s3-fly-android -p s3-fly-ios`: **2 passed, 0 failed**.
+  - `cargo check --locked -p s3-fly-desktop`: **passed (0 errors)**.
+- **Next Priority**:
+  - Curate a `Good First Issues` onboarding section in `CONTRIBUTING.md` (with concrete starter tasks & file pointers across `s3-fly-core`, `web_ui.html`, `docs/recipes/`, and `scripts/`), or prepare `crates.io` publish readiness & CI `clippy`/`rustfmt` checks.
+
+---
+
 ## 2026-12-09 — GPUI Desktop UI Audit, Contrast Fixes, Global Transfer Dock & Zero-Warning Cleanup
 - **Branch**: `auto/2026-12-09-desktop-ui-contrast-transfer-polish`
 - **Summary**:

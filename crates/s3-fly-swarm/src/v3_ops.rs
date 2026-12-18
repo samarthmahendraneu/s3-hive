@@ -57,6 +57,8 @@ pub struct V3EngineStatus {
     pub dedup_stats: DedupStats,
     pub lazy_repairs_deferred: u64,
     pub lrc_local_heals: u64,
+    #[serde(default)]
+    pub hedged_reads_cancelled: u64,
     pub por_audits_passed: u64,
     pub por_audits_failed: u64,
     pub snapshots: Vec<SnapshotSummary>,
@@ -106,6 +108,7 @@ impl HiveOrganism {
             dedup_stats: self.dedup_index.stats(),
             lazy_repairs_deferred: self.lazy_repairs_deferred.load(Ordering::Relaxed),
             lrc_local_heals: self.lrc_local_heals.load(Ordering::Relaxed),
+            hedged_reads_cancelled: self.hedged_reads_cancelled.load(Ordering::Relaxed),
             por_audits_passed: self.por_audits_passed.load(Ordering::Relaxed),
             por_audits_failed: self.por_audits_failed.load(Ordering::Relaxed),
             snapshots: self.snapshots.list_summaries(),

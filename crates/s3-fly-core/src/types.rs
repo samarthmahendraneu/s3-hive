@@ -407,6 +407,11 @@ pub struct StripeDescriptor {
     /// BLAKE3 Merkle root over this stripe's `k + m` shard hashes.
     pub blake3_root: String,
     pub shards: Vec<ShardDescriptor>,
+    /// Optional Azure-style Local Reconstruction Code profile (`LRC(k, l, g)`).
+    /// When `Some`, shards are laid out as `[k data | l local XOR | g global RS]`, enabling
+    /// single-shard repair from only `k / l` local-group peers. `None` indicates flat `RS(k, m)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lrc_profile: Option<crate::lrc::LrcProfile>,
 }
 
 /// Metadata describing one Reed-Solomon shard stored across the swarm.

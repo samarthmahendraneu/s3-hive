@@ -190,6 +190,11 @@ impl AiCortex {
         self.inner.write().targets = targets;
     }
 
+    /// Override the active hedged-read speculative fanout (`0..=4`).
+    pub fn set_hedged_read_fanout(&self, fanout: usize) {
+        self.inner.write().active_genome.hedged_read_fanout = fanout.min(4);
+    }
+
     /// Run the deterministic-constraint multi-objective solver over the live fleet and apply its
     /// verified safe outputs (hedged fanout & recommended erasure profile) to the active genome.
     pub fn optimize_for_fleet(
