@@ -3,6 +3,11 @@ name = "s3-fly-desktop"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+publish = false
+description = "Native GPU-accelerated GPUI desktop drive and swarm controller for S3-Hive"
 
 [[bin]]
 name = "s3-fly-desktop"

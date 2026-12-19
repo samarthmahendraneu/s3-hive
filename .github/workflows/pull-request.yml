@@ -37,6 +37,9 @@ jobs:
           -p s3-fly-server
           -p s3-hive
 
+      - name: Verify crates.io & Homebrew packaging readiness
+        run: bash ./scripts/verify_packaging.sh
+
   mobile-ffi-tests:
     name: Mobile FFI & Platform Sanity
     runs-on: ubuntu-24.04

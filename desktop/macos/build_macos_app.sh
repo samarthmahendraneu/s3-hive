@@ -2,7 +2,8 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
-VERSION="${S3_HIVE_VERSION:-0.1.0}"
+WORKSPACE_VERSION="$(awk -F'"' '/^\[workspace\.package\]/{in_sec=1; next} /^\[/{in_sec=0} in_sec && /^version *=/{print $2; exit}' "${ROOT_DIR}/Cargo.toml")"
+VERSION="${S3_HIVE_VERSION:-${WORKSPACE_VERSION:-0.1.2}}"
 ARCH="$(uname -m)"
 DIST_DIR="${ROOT_DIR}/dist/macos"
 APP_DIR="${DIST_DIR}/S3-Hive.app"

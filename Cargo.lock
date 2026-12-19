@@ -6239,7 +6239,7 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "s3-fly-android"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "bytes",
  "chrono",
@@ -6257,7 +6257,7 @@ dependencies = [
 
 [[package]]
 name = "s3-fly-core"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -6284,7 +6284,7 @@ dependencies = [
 
 [[package]]
 name = "s3-fly-cortex"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "parking_lot 0.12.5",
@@ -6295,7 +6295,7 @@ dependencies = [
 
 [[package]]
 name = "s3-fly-desktop"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "axum",
  "bytes",
@@ -6317,7 +6317,7 @@ dependencies = [
 
 [[package]]
 name = "s3-fly-immune"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "chrono",
  "dashmap",
@@ -6329,7 +6329,7 @@ dependencies = [
 
 [[package]]
 name = "s3-fly-ios"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "bytes",
  "chrono",
@@ -6346,7 +6346,7 @@ dependencies = [
 
 [[package]]
 name = "s3-fly-server"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -6374,7 +6374,7 @@ dependencies = [
 
 [[package]]
 name = "s3-fly-sim"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "rand 0.8.8",
  "rand_chacha 0.3.1",
@@ -6386,7 +6386,7 @@ dependencies = [
 
 [[package]]
 name = "s3-fly-storage"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "blake3",
  "bytes",
@@ -6404,7 +6404,7 @@ dependencies = [
 
 [[package]]
 name = "s3-fly-swarm"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "base64 0.22.1",
  "blake3",
@@ -6433,7 +6433,7 @@ dependencies = [
 
 [[package]]
 name = "s3-hive"
-version = "0.1.0"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "s3-fly-server",

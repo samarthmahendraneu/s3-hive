@@ -3,6 +3,13 @@ name = "s3-fly-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+description = "Axum S3-compatible SigV4 XML HTTP server, CLI runtime, and embedded Web PWA for S3-Hive"
+readme = "../../README.md"
+keywords = ["s3", "axum", "storage", "p2p", "self-hosted"]
+categories = ["web-programming::http-server", "network-programming"]
 
 [[bin]]
 name = "s3-fly-node"

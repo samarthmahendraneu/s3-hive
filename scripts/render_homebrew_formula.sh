@@ -9,6 +9,10 @@ fi
 TAG="$1"
 SHA256="${2:-}"
 OUT_PATH="${3:-}"
+if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+  echo "Invalid release tag '${TAG}': expected semver tag like v0.1.2" >&2
+  exit 1
+fi
 TARBALL_URL="https://github.com/samarthmahendraneu/s3-hive/archive/refs/tags/${TAG}.tar.gz"
 
 if [[ -z "${SHA256}" ]]; then
@@ -20,6 +24,11 @@ if [[ -z "${SHA256}" ]]; then
   else
     SHA256="$(shasum -a 256 "${TMP_TAR}" | awk '{print $1}')"
   fi
+fi
+
+if [[ ! "${SHA256}" =~ ^[0-9a-f]{64}$ ]]; then
+  echo "Invalid SHA256 '${SHA256}': expected 64 lowercase hexadecimal characters" >&2
+  exit 1
 fi
 
 FORMULA="$(cat <<EOF

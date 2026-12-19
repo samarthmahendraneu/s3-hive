@@ -3,6 +3,13 @@ name = "s3-fly-cortex"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+description = "Adaptive UCB1 peer selection, latency scoring, and hedged-read policy engine for S3-Hive swarms"
+readme = "../../README.md"
+keywords = ["s3", "storage", "p2p", "scheduling", "distributed"]
+categories = ["algorithms", "network-programming"]
 
 [dependencies]
 chrono.workspace = true

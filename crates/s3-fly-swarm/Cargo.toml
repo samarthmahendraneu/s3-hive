@@ -3,6 +3,13 @@ name = "s3-fly-swarm"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+description = "Leaderless iroh QUIC P2P swarm engine, cloud witness replication, folder sync, and self-healing for S3-Hive"
+readme = "../../README.md"
+keywords = ["s3", "p2p", "quic", "iroh", "storage"]
+categories = ["network-programming", "asynchronous"]
 
 [dependencies]
 base64.workspace = true

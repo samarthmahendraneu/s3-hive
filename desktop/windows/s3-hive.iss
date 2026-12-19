@@ -1,6 +1,8 @@
 ; Inno Setup Installer Script for S3-Hive Windows Desktop App
 #define MyAppName "S3-Hive"
-#define MyAppVersion "0.1.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "0.1.2"
+#endif
 #define MyAppPublisher "S3-Hive"
 #define MyAppExeName "s3-fly-desktop.exe"
 

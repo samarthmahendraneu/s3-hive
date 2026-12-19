@@ -3,6 +3,10 @@ name = "s3-fly-ios"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+publish = false
 description = "Embedded pure-Rust S3-Hive core static library (XCFramework C FFI) for native iOS/iPadOS SwiftUI app"
 
 [lib]

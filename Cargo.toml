@@ -15,20 +15,21 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.2"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/samarthmahendraneu/s3-hive"
+homepage = "https://samarthmahendraneu.github.io/s3-hive/"
 authors = ["Samarth Mahendra"]
 
 [workspace.dependencies]
-s3-fly-core = { path = "crates/s3-fly-core" }
-s3-fly-storage = { path = "crates/s3-fly-storage" }
-s3-fly-swarm = { path = "crates/s3-fly-swarm" }
-s3-fly-sim = { path = "crates/s3-fly-sim" }
-s3-fly-immune = { path = "crates/s3-fly-immune" }
-s3-fly-cortex = { path = "crates/s3-fly-cortex" }
-s3-fly-server = { path = "crates/s3-fly-server" }
+s3-fly-core = { version = "0.1.2", path = "crates/s3-fly-core" }
+s3-fly-storage = { version = "0.1.2", path = "crates/s3-fly-storage" }
+s3-fly-swarm = { version = "0.1.2", path = "crates/s3-fly-swarm" }
+s3-fly-sim = { version = "0.1.2", path = "crates/s3-fly-sim" }
+s3-fly-immune = { version = "0.1.2", path = "crates/s3-fly-immune" }
+s3-fly-cortex = { version = "0.1.2", path = "crates/s3-fly-cortex" }
+s3-fly-server = { version = "0.1.2", path = "crates/s3-fly-server" }
 
 tokio = { version = "1", features = ["full"] }
 axum = { version = "0.8", features = ["macros", "multipart"] }

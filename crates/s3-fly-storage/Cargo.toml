@@ -3,6 +3,13 @@ name = "s3-fly-storage"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+description = "Content-addressed BLAKE3 shard store, FastCDC vault dedup, and redb HLC CRDT metadata catalog for S3-Hive"
+readme = "../../README.md"
+keywords = ["s3", "storage", "redb", "blake3", "deduplication"]
+categories = ["database-implementations", "filesystem"]
 
 [dependencies]
 blake3.workspace = true

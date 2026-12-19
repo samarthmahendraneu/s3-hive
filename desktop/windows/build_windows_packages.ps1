@@ -1,7 +1,9 @@
 $ErrorActionPreference = "Stop"
 
 $RootDir = (Resolve-Path "$PSScriptRoot\..\..").Path
-$Version = if ($env:S3_HIVE_VERSION) { $env:S3_HIVE_VERSION } else { "0.1.0" }
+$CargoToml = Get-Content (Join-Path $RootDir "Cargo.toml") -Raw
+$WorkspaceVersion = if ($CargoToml -match '(?ms)^\[workspace\.package\].*?^version\s*=\s*"([^"]+)"') { $Matches[1] } else { "0.1.2" }
+$Version = if ($env:S3_HIVE_VERSION) { $env:S3_HIVE_VERSION } else { $WorkspaceVersion }
 $DistDir = Join-Path $RootDir "dist\windows"
 $PortableDir = Join-Path $DistDir "s3-hive-$Version-windows-x64"
 $DesktopExe = Join-Path $RootDir "target\release\s3-fly-desktop.exe"
@@ -42,7 +44,7 @@ if (-not $IsccPath -and (Test-Path $InstalledIscc)) {
     $IsccPath = $InstalledIscc
 }
 if ($IsccPath) {
-    & $IsccPath (Join-Path $RootDir "desktop\windows\s3-hive.iss")
+    & $IsccPath "/DMyAppVersion=$Version" (Join-Path $RootDir "desktop\windows\s3-hive.iss")
     if ($LASTEXITCODE -ne 0) {
         throw "Inno Setup failed with exit code $LASTEXITCODE."
     }

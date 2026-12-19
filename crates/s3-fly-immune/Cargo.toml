@@ -3,6 +3,13 @@ name = "s3-fly-immune"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+description = "Byzantine peer quarantine, bit-rot anomaly scoring, and ransomware delete-storm shield for S3-Hive"
+readme = "../../README.md"
+keywords = ["s3", "storage", "security", "p2p", "self-healing"]
+categories = ["algorithms", "network-programming"]
 
 [dependencies]
 chrono.workspace = true

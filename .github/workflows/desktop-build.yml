@@ -58,6 +58,18 @@ jobs:
           chmod +x desktop/linux/build_linux_packages.sh
           ./desktop/linux/build_linux_packages.sh
 
+      - name: Smoke-test Linux release artifacts
+        run: |
+          set -euo pipefail
+          dpkg-deb --info dist/linux/*.deb
+          SMOKE_DIR="$(mktemp -d)"
+          tar -xzf dist/linux/s3-hive-linux-*.tar.gz -C "${SMOKE_DIR}"
+          EXTRACT_ROOT="$(find "${SMOKE_DIR}" -maxdepth 1 -mindepth 1 -type d | head -n 1)"
+          "${EXTRACT_ROOT}/s3-hive" --help | grep -q "s3-hive"
+          "${EXTRACT_ROOT}/s3-fly-node" --help | grep -q "s3-fly-node"
+          test -x "${EXTRACT_ROOT}/s3-fly-desktop"
+          rm -rf "${SMOKE_DIR}"
+
       - name: Upload Linux desktop packages
         uses: actions/upload-artifact@v4
         with:
@@ -105,6 +117,20 @@ jobs:
         shell: pwsh
         run: ./desktop/windows/build_windows_packages.ps1
 
+      - name: Smoke-test Windows release artifacts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $SmokeDir = Join-Path $env:RUNNER_TEMP "s3-hive-win-smoke"
+          if (Test-Path $SmokeDir) { Remove-Item -Recurse -Force $SmokeDir }
+          Expand-Archive -Path "dist\windows\s3-hive-windows-x86_64.zip" -DestinationPath $SmokeDir -Force
+          $HiveHelp = & (Join-Path $SmokeDir "s3-hive.exe") --help | Out-String
+          if ($HiveHelp -notmatch "s3-hive") { throw "s3-hive.exe --help smoke check failed" }
+          $NodeHelp = & (Join-Path $SmokeDir "s3-fly-node.exe") --help | Out-String
+          if ($NodeHelp -notmatch "s3-fly-node") { throw "s3-fly-node.exe --help smoke check failed" }
+          if (-not (Test-Path (Join-Path $SmokeDir "s3-fly-desktop.exe"))) { throw "s3-fly-desktop.exe missing from portable archive" }
+          Remove-Item -Recurse -Force $SmokeDir
+
       - name: Upload Windows desktop packages
         uses: actions/upload-artifact@v4
         with:
@@ -136,6 +162,15 @@ jobs:
         run: |
           chmod +x desktop/macos/build_macos_app.sh
           ./desktop/macos/build_macos_app.sh
+
+      - name: Smoke-test macOS S3-Hive.app bundle
+        run: |
+          set -euo pipefail
+          plutil -lint dist/macos/S3-Hive.app/Contents/Info.plist
+          codesign --verify --deep --strict dist/macos/S3-Hive.app
+          dist/macos/S3-Hive.app/Contents/MacOS/s3-hive --help | grep -q "s3-hive"
+          dist/macos/S3-Hive.app/Contents/MacOS/s3-fly-node --help | grep -q "s3-fly-node"
+          test -x dist/macos/S3-Hive.app/Contents/MacOS/s3-fly-desktop
 
       - name: Upload macOS desktop bundle
         uses: actions/upload-artifact@v4

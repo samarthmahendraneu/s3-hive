@@ -3,6 +3,13 @@ name = "s3-fly-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+description = "Core erasure coding (RS/LRC), SigV4, AES-256-GCM vault cryptography, Shamir recovery, and HLC CRDT types for S3-Hive"
+readme = "../../README.md"
+keywords = ["s3", "erasure-coding", "cryptography", "crdt", "storage"]
+categories = ["algorithms", "cryptography"]
 
 [dependencies]
 aes-gcm.workspace = true

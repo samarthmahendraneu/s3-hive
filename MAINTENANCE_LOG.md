@@ -4,6 +4,29 @@ Automated maintenance entries for `samarthmahendraneu/s3-hive`.
 
 ---
 
+## 2026-12-19 — `crates.io` Publish Readiness, Homebrew `v0.1.2` Sync & Release Artifact Smoke Tests
+- **Branch**: `auto/2026-12-19-crates-io-homebrew-packaging`
+- **Summary**:
+  - **`crates.io` Workspace Publish Readiness (`Cargo.toml`, `Cargo.lock`, all 11 `crates/*/Cargo.toml`)**:
+    - Synced `[workspace.package]` version from `0.1.0` to `0.1.2` (matching the `v0.1.2` release tag and GitHub Pages site), added workspace `homepage`, and added explicit `version = "0.1.2"` requirements to all 7 internal workspace path dependencies (`s3-fly-core`, `s3-fly-cortex`, `s3-fly-immune`, `s3-fly-storage`, `s3-fly-sim`, `s3-fly-swarm`, `s3-fly-server`) so `cargo package` / `cargo publish` resolve cleanly.
+    - Added complete `crates.io` metadata (`description`, `repository`, `homepage`, `authors`, `readme = "../../README.md"`, valid `keywords` and `categories`) to all 8 publishable crates (`s3-fly-core` through `s3-hive`), and marked the 3 platform-specific FFI/GUI crates (`s3-fly-android`, `s3-fly-ios`, `s3-fly-desktop`) explicitly `publish = false`.
+    - Updated `Cargo.lock` cleanly offline (`cargo update --workspace --offline`) touching only the 11 local workspace crate version entries.
+  - **Homebrew Formula & Desktop Installer Version Sync (`packaging/homebrew/s3-hive.rb`, `scripts/render_homebrew_formula.sh`, `desktop/*`)**:
+    - Hardened `scripts/render_homebrew_formula.sh` with strict semver tag and 64-char lowercase hex SHA256 validation guards, and rendered `packaging/homebrew/s3-hive.rb` to `v0.1.2` with the verified GitHub tag tarball SHA256 (`94118ef9711f0936a87b47b957059de06bde0bbfe442a95ad95ab829a1817338`).
+    - Updated `desktop/linux/build_linux_packages.sh`, `desktop/macos/build_macos_app.sh`, `desktop/windows/build_windows_packages.ps1`, and `desktop/windows/s3-hive.iss` to extract `[workspace.package] version` dynamically from `Cargo.toml` (falling back to `0.1.2` instead of hardcoded `0.1.0`).
+  - **Automated Packaging Verification & CI Smoke Tests (`scripts/verify_packaging.sh`, `.github/workflows/pull-request.yml`, `.github/workflows/desktop-build.yml`)**:
+    - Added `scripts/verify_packaging.sh` to validate all 11 workspace manifests, run offline multi-crate `cargo package --locked --offline --no-verify` across all 8 publishable crates with a zero-manifest-warning gate, compile-verify the standalone `s3-fly-core` `.crate` tarball, validate `packaging/homebrew/s3-hive.rb` syntax/SHA256, check installer shell syntax, and print the exact topological `cargo publish` sequence.
+    - Wired `bash ./scripts/verify_packaging.sh` into `.github/workflows/pull-request.yml` and added Linux (`.deb` + `.tar.gz`), Windows (`.zip`), and macOS (`S3-Hive.app` `plutil`/`codesign`/`--help`) release-artifact smoke tests to `.github/workflows/desktop-build.yml`.
+- **Verification**:
+  - `cargo test --locked -p s3-fly-core -p s3-fly-storage -p s3-fly-immune -p s3-fly-cortex -p s3-fly-swarm -p s3-fly-sim -p s3-fly-server -p s3-hive`: **102 passed, 0 failed** (`core` 33, `cortex` 2, `immune` 2, `server` lib 20 + `s3_api` 13, `sim` 1, `storage` 13, `swarm` 18, `s3-hive` 0).
+  - `cargo test --locked -p s3-fly-android -p s3-fly-ios`: **2 passed, 0 failed**.
+  - `cargo check --locked -p s3-fly-desktop`: **passed (0 errors)**.
+  - `./scripts/verify_packaging.sh --smoke-binaries target/debug` & workflow YAML validation: **passed (0 warnings, 0 errors)**.
+- **Next Priority**:
+  - Curate a `Good First Issues` contributor onboarding section in `CONTRIBUTING.md` (with verified file pointers and starter test commands across `s3-fly-core`, `web_ui.html`, `docs/recipes/`, and `scripts/`), and resolve workspace `clippy` lints cleanly so CI lint gating can be enabled after open `auto/*` PRs merge.
+
+---
+
 ## 2026-12-09 — GPUI Desktop UI Audit, Contrast Fixes, Global Transfer Dock & Zero-Warning Cleanup
 - **Branch**: `auto/2026-12-09-desktop-ui-contrast-transfer-polish`
 - **Summary**:
