@@ -47,7 +47,7 @@ pub enum P2pRequest {
     /// BitTorrent Swarm Group authenticated handshake.
     Handshake(TorrentHandshakeReq),
     /// BitTorrent Swarm Group PEX + metadata sync.
-    Sync(TorrentSyncMsg),
+    Sync(Box<TorrentSyncMsg>),
     /// Authenticated BitTorrent group piece fetch (requires valid group `join_proof`).
     GetPiece {
         group_id: String,
@@ -69,8 +69,8 @@ pub enum P2pRequest {
 pub enum P2pResponse {
     Pong,
     GossipReply { msg_json: Vec<u8> },
-    Handshake(TorrentHandshakeResp),
-    Sync(TorrentSyncMsg),
+    Handshake(Box<TorrentHandshakeResp>),
+    Sync(Box<TorrentSyncMsg>),
     Piece {
         hash: String,
         bytes: Option<Vec<u8>>,
@@ -383,13 +383,13 @@ async fn handle_p2p_request(hive: &HiveOrganism, req: P2pRequest) -> P2pResponse
             }
         }
         P2pRequest::Handshake(hreq) => match hive.handle_torrent_handshake(hreq) {
-            Ok(resp) => P2pResponse::Handshake(resp),
+            Ok(resp) => P2pResponse::Handshake(Box::new(resp)),
             Err(e) => P2pResponse::Error {
                 message: e.to_string(),
             },
         },
-        P2pRequest::Sync(smsg) => match hive.handle_torrent_sync(smsg) {
-            Ok(reply) => P2pResponse::Sync(reply),
+        P2pRequest::Sync(smsg) => match hive.handle_torrent_sync(*smsg) {
+            Ok(reply) => P2pResponse::Sync(Box::new(reply)),
             Err(e) => P2pResponse::Error {
                 message: e.to_string(),
             },
@@ -502,6 +502,70 @@ mod tests {
         match decoded {
             P2pRequest::PutShard { bytes, .. } => assert_eq!(bytes, shard),
             _ => panic!("wrong decoded variant"),
+        }
+    }
+
+    #[test]
+    fn p2p_boxed_variants_stay_compact_and_wire_compatible() {
+        assert!(
+            std::mem::size_of::<P2pRequest>() <= 256,
+            "P2pRequest grew too large: {} bytes",
+            std::mem::size_of::<P2pRequest>()
+        );
+        assert!(
+            std::mem::size_of::<P2pResponse>() <= 128,
+            "P2pResponse grew too large: {} bytes",
+            std::mem::size_of::<P2pResponse>()
+        );
+
+        let now = Utc::now();
+        let sync_msg = TorrentSyncMsg {
+            group_id: "grp-test".into(),
+            device: s3_fly_core::GroupDevice {
+                device_id: "dev-a".into(),
+                device_name: "Node A".into(),
+                addr: "http://10.0.0.2:9000".into(),
+                iroh_node_id: None,
+                transport: "lan-http".into(),
+                is_local: true,
+                online: true,
+                joined_at: now,
+                last_seen: now,
+                have_pieces: Default::default(),
+                uploaded_bytes: 0,
+                downloaded_bytes: 0,
+                device_profile: Default::default(),
+                owner_vault_id: None,
+                owner_name: None,
+            },
+            metadata_torrent: s3_fly_core::MetadataTorrent {
+                group_id: "grp-test".into(),
+                revision: 1,
+                metadata_info_hash: blake3_hex(b""),
+                total_bytes: 0,
+                piece_size: 1024,
+                piece_hashes: Vec::new(),
+                updated_at: now,
+            },
+            peers: Vec::new(),
+            join_proof: "proof-123".into(),
+        };
+
+        let encoded = encode_wire_v2(&P2pRequest::Sync(Box::new(sync_msg.clone()))).unwrap();
+        let decoded: P2pRequest = decode_wire_v2(&encoded[8..]).unwrap();
+        match decoded {
+            P2pRequest::Sync(inner) => {
+                assert_eq!(inner.group_id, "grp-test");
+                assert_eq!(inner.join_proof, "proof-123");
+            }
+            _ => panic!("expected P2pRequest::Sync"),
+        }
+
+        let resp_encoded = encode_wire_v2(&P2pResponse::Sync(Box::new(sync_msg))).unwrap();
+        let resp_decoded: P2pResponse = decode_wire_v2(&resp_encoded[8..]).unwrap();
+        match resp_decoded {
+            P2pResponse::Sync(inner) => assert_eq!(inner.device.device_id, "dev-a"),
+            _ => panic!("expected P2pResponse::Sync"),
         }
     }
 }

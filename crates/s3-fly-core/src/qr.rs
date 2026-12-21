@@ -180,7 +180,7 @@ fn build_byte_mode_codewords(data: &[u8], spec: VersionSpecL) -> Vec<u8> {
     // Pad alternating 0xEC, 0x11
     let mut pad_idx = 0usize;
     while cw.len() < spec.total_data_cw() {
-        cw.push(if pad_idx % 2 == 0 { 0xEC } else { 0x11 });
+        cw.push(if pad_idx.is_multiple_of(2) { 0xEC } else { 0x11 });
         pad_idx += 1;
     }
     cw
@@ -322,9 +322,7 @@ fn draw_function_patterns(version: usize, size: usize, mods: &mut [bool], func: 
     let n = centers.len();
     for (i, &cy) in centers.iter().enumerate() {
         for (j, &cx) in centers.iter().enumerate() {
-            let skip = (i == 0 && j == 0)
-                || (i == 0 && j + 1 == n)
-                || (i + 1 == n && j == 0);
+            let skip = (i == 0 && (j == 0 || j + 1 == n)) || (i + 1 == n && j == 0);
             if !skip {
                 draw_alignment(size, cx, cy, mods, func);
             }
@@ -626,17 +624,17 @@ mod tests {
             let mut idx = 0usize;
             let max_d = spec.g1_data_cw.max(spec.g2_data_cw);
             for i in 0..max_d {
-                for b in 0..n_blocks {
+                for (b, block) in data_blocks.iter_mut().enumerate().take(n_blocks) {
                     let limit = if b < spec.g1_blocks { spec.g1_data_cw } else { spec.g2_data_cw };
                     if i < limit {
-                        data_blocks[b].push(cw[idx]);
+                        block.push(cw[idx]);
                         idx += 1;
                     }
                 }
             }
             for _ in 0..spec.ec_per_block {
-                for b in 0..n_blocks {
-                    ec_blocks[b].push(cw[idx]);
+                for block in ec_blocks.iter_mut().take(n_blocks) {
+                    block.push(cw[idx]);
                     idx += 1;
                 }
             }

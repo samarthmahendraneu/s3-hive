@@ -72,7 +72,7 @@ impl DhtGroupPeers {
 
 /// Encode bytes into standard z-base-32 (52 chars for a 32-byte Ed25519 public key).
 pub fn zbase32_encode(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity((bytes.len() * 8 + 4) / 5);
+    let mut out = String::with_capacity((bytes.len() * 8).div_ceil(5));
     let mut acc: u32 = 0;
     let mut bits: u32 = 0;
     for &b in bytes {
@@ -388,16 +388,15 @@ pub async fn announce_group_to_dht(
         let client = http.clone();
         let payload = wire.clone();
         async move {
-            match client
-                .put(&url)
-                .timeout(Duration::from_secs(4))
-                .body(payload)
-                .send()
-                .await
-            {
-                Ok(resp) if resp.status().is_success() => true,
-                _ => false,
-            }
+            matches!(
+                client
+                    .put(&url)
+                    .timeout(Duration::from_secs(4))
+                    .body(payload)
+                    .send()
+                    .await,
+                Ok(resp) if resp.status().is_success()
+            )
         }
     });
 

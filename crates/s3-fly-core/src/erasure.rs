@@ -152,10 +152,8 @@ pub fn decode(
     }
 
     let mut out = Vec::with_capacity(original_len);
-    for slot in shards.iter().take(profile.data_shards) {
-        if let Some(bytes) = slot {
-            out.extend_from_slice(bytes);
-        }
+    for bytes in shards.iter().take(profile.data_shards).flatten() {
+        out.extend_from_slice(bytes);
     }
     out.truncate(original_len);
 

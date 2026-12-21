@@ -74,8 +74,13 @@ unsafe fn read_c_str(ptr: *const c_char) -> Option<String> {
 /// Boot the embedded Rust S3-Hive engine inside the iOS sandbox directory (`data_dir`).
 ///
 /// Registers this iPhone as a `DeviceClass::Phone` peer initialized in `StorageRole::Mobile`
-/// (opportunistic charging storage) with an initial local starter bucket `"iphone-drive"`.
+/// (opportunistic charging storage) with an initial local starter bucket `"my-hive"`.
 /// Returns an opaque handle (or `NULL` on fatal init failure).
+///
+/// # Safety
+/// - `data_dir`, `node_id`, and `cluster_secret` must each be either null or a valid,
+///   NUL-terminated C string readable for the duration of this call.
+/// - Non-null returned handles must eventually be released via [`s3hive_shutdown`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_boot(
     data_dir: *const c_char,
@@ -116,7 +121,7 @@ pub unsafe extern "C" fn s3hive_boot(
         // Start global NAT-traversing iroh QUIC P2P (works on 5G+ cellular & Wi-Fi!)
         // Bound startup to 5s so offline/airplane-mode boot never blocks UI launch.
         let hive_p2p = Arc::clone(&hive);
-        let _ = rt.block_on(async move {
+        rt.block_on(async move {
             let _ = tokio::time::timeout(
                 std::time::Duration::from_secs(5),
                 hive_p2p.start_iroh_p2p(),
@@ -150,6 +155,10 @@ pub unsafe extern "C" fn s3hive_boot(
 }
 
 /// Gracefully shut down the embedded Tokio runtime and free the handle.
+///
+/// # Safety
+/// - `handle` must be null or a live pointer previously returned by [`s3hive_boot`] that has not
+///   already been freed, and no other thread may access `handle` concurrently or afterward.
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_shutdown(handle: *mut S3HiveHandle) {
     if !handle.is_null() {
@@ -160,6 +169,10 @@ pub unsafe extern "C" fn s3hive_shutdown(handle: *mut S3HiveHandle) {
 }
 
 /// Free a UTF-8 JSON string returned by any `s3hive_*` FFI call.
+///
+/// # Safety
+/// - `ptr` must be null or a pointer previously returned by an `s3hive_*` function that returns
+///   `*mut c_char`, and must not be freed more than once.
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
@@ -168,6 +181,10 @@ pub unsafe extern "C" fn s3hive_free_string(ptr: *mut c_char) {
 }
 
 /// Free a raw byte buffer returned by `s3hive_get_object`.
+///
+/// # Safety
+/// - `ptr` and `len` must match the non-null pointer and length produced by [`s3hive_get_object`],
+///   or `ptr` must be null / `len == 0`, and the buffer must not be freed more than once.
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_free_bytes(ptr: *mut u8, len: usize) {
     if !ptr.is_null() && len > 0 {
@@ -178,6 +195,10 @@ pub unsafe extern "C" fn s3hive_free_bytes(ptr: *mut u8, len: usize) {
 
 /// Push real iOS `UIDevice.batteryState` & app foreground state straight into S3-Hive v3!
 /// Automatically transitions between `StorageRole::Mobile` (charging/active) and `Dormant` (unplugged/locked).
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_update_mobile_power(
     handle: *mut S3HiveHandle,
@@ -209,6 +230,11 @@ pub unsafe extern "C" fn s3hive_update_mobile_power(
 }
 
 /// Manually switch iPhone storage role (`"mobile"`, `"client_only"`, `"dormant"`, `"edge_cache"`).
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - `role_str` must be null or a valid NUL-terminated C string.
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_set_storage_role(
     handle: *mut S3HiveHandle,
@@ -234,6 +260,10 @@ pub unsafe extern "C" fn s3hive_set_storage_role(
 }
 
 /// Return full live S3-Hive status + v3 optimizer + mobile peer metrics + nodes + buckets as JSON.
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_get_status_json(handle: *mut S3HiveHandle) -> *mut c_char {
     let Some(h) = handle.as_ref() else {
@@ -307,6 +337,11 @@ pub unsafe extern "C" fn s3hive_get_status_json(handle: *mut S3HiveHandle) -> *m
 }
 
 /// Create a new bucket/space (`visibility`: `"common"`, `"private_vault"`, or `"local_only"`).
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - `name` and `visibility` must each be null or a valid NUL-terminated C string.
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_create_bucket(
     handle: *mut S3HiveHandle,
@@ -330,6 +365,11 @@ pub unsafe extern "C" fn s3hive_create_bucket(
 }
 
 /// Create a new bucket/space attached to a specific Hive (`group_id` empty = local/default).
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - `name`, `visibility`, and `group_id` must each be null or a valid NUL-terminated C string.
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_create_bucket_in_hive(
     handle: *mut S3HiveHandle,
@@ -364,6 +404,11 @@ pub unsafe extern "C" fn s3hive_create_bucket_in_hive(
 }
 
 /// Set a per-Hive local storage cap in MiB on this iPhone (`0` = unlimited).
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - `group_id` must be null or a valid NUL-terminated C string.
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_set_group_quota(
     handle: *mut S3HiveHandle,
@@ -389,6 +434,11 @@ pub unsafe extern "C" fn s3hive_set_group_quota(
 }
 
 /// Browse folders & files inside `bucket`/`prefix` strictly scoped to `scope` (`"common"`, `"private_vault"`, `"local_only"`).
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - `bucket`, `prefix`, and `scope` must each be null or a valid NUL-terminated C string.
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_browse_json(
     handle: *mut S3HiveHandle,
@@ -413,6 +463,12 @@ pub unsafe extern "C" fn s3hive_browse_json(
 }
 
 /// Encrypt, compress, FastCDC-dedup, shard, and store a file uploaded from iPhone Photos or Files!
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - `bucket`, `key`, `content_type`, and `scope` must each be null or a valid NUL-terminated C string.
+/// - When `data_ptr` is non-null and `data_len > 0`, `data_ptr` must be valid for reads of `data_len` bytes.
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_put_object(
     handle: *mut S3HiveHandle,
@@ -463,6 +519,10 @@ pub unsafe extern "C" fn s3hive_put_object(
 }
 
 /// Return live per-file background burst-sync progress (`shards_pushed`, `shards_total`, `fraction`, `stage`).
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_get_sync_progress_json(handle: *mut S3HiveHandle) -> *mut c_char {
     let Some(h) = handle.as_ref() else {
@@ -473,6 +533,12 @@ pub unsafe extern "C" fn s3hive_get_sync_progress_json(handle: *mut S3HiveHandle
 
 /// Fetch, BLAKE3-verify, decrypt, and decompress an object into a newly allocated buffer.
 /// Caller MUST free non-null buffer via `s3hive_free_bytes(ptr, out_len)`.
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - `bucket` and `key` must each be null or a valid NUL-terminated C string.
+/// - `out_len` must be null or a valid, properly aligned writable pointer to `usize`.
+/// - Non-null returned buffers must be released via [`s3hive_free_bytes`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_get_object(
     handle: *mut S3HiveHandle,
@@ -509,6 +575,11 @@ pub unsafe extern "C" fn s3hive_get_object(
 }
 
 /// Delete an object (creates recoverable DeleteMarker if bucket versioning / Ransomware Shield is active).
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - `bucket` and `key` must each be null or a valid NUL-terminated C string.
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_delete_object(
     handle: *mut S3HiveHandle,
@@ -531,6 +602,11 @@ pub unsafe extern "C" fn s3hive_delete_object(
 
 /// Pair this iPhone with a Mac Studio, MacBook, or Linux NAS over LAN HTTP (`http://192.168.x.x:9000`)
 /// or NAT-traversing `iroh` QUIC EndpointId!
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - `peer_id`, `endpoint_or_iroh`, and `zone` must each be null or a valid NUL-terminated C string.
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_join_peer(
     handle: *mut S3HiveHandle,
@@ -574,6 +650,11 @@ pub unsafe extern "C" fn s3hive_join_peer(
 }
 
 /// Join any Swarm Group directly from a Mac/NAS `s3fly://join?...` invite link (works over 5G+ & Wi-Fi!).
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - `invite_uri` must be null or a valid NUL-terminated C string.
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_join_invite_link(
     handle: *mut S3HiveHandle,
@@ -593,6 +674,10 @@ pub unsafe extern "C" fn s3hive_join_invite_link(
 }
 
 /// Immediately sync all joined Swarm Groups via BitTorrent Mainline DHT + iroh QUIC + BEP-14 multicast!
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_sync_groups(handle: *mut S3HiveHandle) -> *mut c_char {
     let Some(h) = handle.as_ref() else {
@@ -610,6 +695,11 @@ pub unsafe extern "C" fn s3hive_sync_groups(handle: *mut S3HiveHandle) -> *mut c
 }
 
 /// Join a family Swarm Group using just Group Name + Passphrase (+ optional Mac/NAS LAN hint).
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - `group_name`, `passphrase`, and `peer_hint` must each be null or a valid NUL-terminated C string.
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_join_group_passphrase(
     handle: *mut S3HiveHandle,
@@ -636,6 +726,10 @@ pub unsafe extern "C" fn s3hive_join_group_passphrase(
 }
 
 /// Return the 16-word Zero-Knowledge Private Vault recovery info (gated behind Face ID in SwiftUI!).
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_get_vault_json(handle: *mut S3HiveHandle) -> *mut c_char {
     let Some(h) = handle.as_ref() else {
@@ -646,6 +740,11 @@ pub unsafe extern "C" fn s3hive_get_vault_json(handle: *mut S3HiveHandle) -> *mu
 
 /// Zero-loss Cryptographic User Identity linking from a scanned `s3fly://identity?...` QR code
 /// or pasted 16-word recovery phrase! Migrates local Private Lockbox files & syncs all Hives.
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - `uri_or_phrase` must be null or a valid NUL-terminated C string.
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_link_user_identity(
     handle: *mut S3HiveHandle,
@@ -665,6 +764,10 @@ pub unsafe extern "C" fn s3hive_link_user_identity(
 }
 
 /// Split the 16-word Private Vault phrase into `(threshold, total)` Shamir GF(2^8) guardian shares.
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_split_shamir_json(
     handle: *mut S3HiveHandle,
@@ -689,6 +792,11 @@ pub unsafe extern "C" fn s3hive_split_shamir_json(
 }
 
 /// Lock an immutable WORM recovery snapshot on the iPhone node.
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - `label` must be null or a valid NUL-terminated C string.
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_create_snapshot_json(
     handle: *mut S3HiveHandle,
@@ -707,6 +815,11 @@ pub unsafe extern "C" fn s3hive_create_snapshot_json(
 }
 
 /// Restore all objects from an immutable WORM snapshot.
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - `snapshot_id` must be null or a valid NUL-terminated C string.
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_restore_snapshot_json(
     handle: *mut S3HiveHandle,
@@ -727,6 +840,9 @@ pub unsafe extern "C" fn s3hive_restore_snapshot_json(
 }
 
 /// Run exact Poisson-Binomial availability + LRC repair simulation (no handle required!).
+///
+/// # Safety
+/// - Takes only scalar FFI values; caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_simulate_erasure_json(
     total_peers: usize,
@@ -766,6 +882,10 @@ pub unsafe extern "C" fn s3hive_simulate_erasure_json(
 /// Invoked directly by iOS `BGProcessingTask` while the iPhone is plugged into external power
 /// overnight: runs Proof of Retrievability (PoR) verification, causally stable orphan GC,
 /// and refreshes the constrained Cortex optimizer!
+///
+/// # Safety
+/// - `handle` must be null or a valid live pointer from [`s3hive_boot`].
+/// - Caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_run_background_maintenance(
     handle: *mut S3HiveHandle,
@@ -785,6 +905,9 @@ pub unsafe extern "C" fn s3hive_run_background_maintenance(
 }
 
 /// Run the FoundationDB-style 224-node deterministic benchmark directly on iPhone!
+///
+/// # Safety
+/// - Takes only a scalar `u64` seed; caller must free the returned JSON string via [`s3hive_free_string`].
 #[no_mangle]
 pub unsafe extern "C" fn s3hive_run_deterministic_lab_json(seed: u64) -> *mut c_char {
     let cfg = s3_fly_sim::SimulationConfig::interactive_fast(seed);

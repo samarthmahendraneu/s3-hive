@@ -174,15 +174,13 @@ pub fn shamir_reconstruct(shares: &[ShamirShare]) -> Result<Vec<u8>> {
 
     // Precompute Lagrange basis coefficients lambda_i(0) = prod_{j != i} x_j / (x_j ^ x_i)
     let mut lambdas = Vec::with_capacity(decoded.len());
-    for i in 0..decoded.len() {
-        let xi = decoded[i].0;
+    for (i, &(xi, _)) in decoded.iter().enumerate() {
         let mut num = 1u8;
         let mut den = 1u8;
-        for j in 0..decoded.len() {
+        for (j, &(xj, _)) in decoded.iter().enumerate() {
             if i == j {
                 continue;
             }
-            let xj = decoded[j].0;
             num = gf_mul(num, xj);
             den = gf_mul(den, xj ^ xi);
         }
@@ -422,6 +420,7 @@ pub struct SignedManifest {
 }
 
 impl SignedManifest {
+    #[allow(clippy::too_many_arguments)]
     fn canonical_bytes(
         bucket: &str,
         key: &str,

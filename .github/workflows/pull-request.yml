@@ -52,6 +52,35 @@ jobs:
       - name: Test Android and iOS Rust FFI crates
         run: cargo test --locked -p s3-fly-android -p s3-fly-ios
 
+  rust-clippy:
+    name: Rust Clippy Lint Gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run clippy with -D warnings on portable and mobile crates
+        run: >-
+          cargo clippy --locked
+          -p s3-fly-core
+          -p s3-fly-storage
+          -p s3-fly-immune
+          -p s3-fly-cortex
+          -p s3-fly-swarm
+          -p s3-fly-sim
+          -p s3-fly-server
+          -p s3-hive
+          -p s3-fly-android
+          -p s3-fly-ios
+          --all-targets --no-deps -- -D warnings
+
   cr-guard:
     name: CR Hygiene, Secret Scan & Summary
     runs-on: ubuntu-24.04

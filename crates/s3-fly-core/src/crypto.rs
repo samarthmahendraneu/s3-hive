@@ -659,6 +659,7 @@ pub fn generate_presigned_url(
 }
 
 /// Generate a presigned URL with optional signed S3 query overrides (e.g. `response-content-disposition`).
+#[allow(clippy::too_many_arguments)]
 pub fn generate_presigned_url_with_params(
     endpoint: &str,
     method: &str,

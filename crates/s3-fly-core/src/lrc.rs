@@ -469,10 +469,8 @@ fn xor_into(dst: &mut [u8], src: &[u8]) {
 
 fn assemble_data(data_shards: &[Option<Vec<u8>>], original_size: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(original_size);
-    for slot in data_shards {
-        if let Some(buf) = slot {
-            out.extend_from_slice(buf);
-        }
+    for buf in data_shards.iter().flatten() {
+        out.extend_from_slice(buf);
     }
     out.truncate(original_size);
     out

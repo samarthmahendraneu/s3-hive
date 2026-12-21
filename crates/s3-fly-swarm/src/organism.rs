@@ -418,7 +418,7 @@ impl HiveOrganism {
         if let Some(mut local) = self.peers.get_mut(&self.local_node_id) {
             local.info.iroh_node_id = Some(id_str.clone());
         }
-        let _ = node.spawn_accept_loop(Arc::clone(self));
+        drop(node.spawn_accept_loop(Arc::clone(self)));
 
         // Stamp our persistent iroh EndpointId onto all local group device records
         let local_id = self.local_node_id.clone();
@@ -1590,6 +1590,7 @@ impl HiveOrganism {
     /// - `PrivateVault`: encrypted with uploader's Zero-Knowledge Personal Vault key, visible ONLY to
     ///   the uploader (never to Pollinators or other Bees!), yet RS shards replicate across group devices!
     /// - `LocalOnly`: encrypted locally, visible ONLY on this device, NEVER synced to remote peers!
+    ///
     /// Instant local-first upload for interactive UIs (iPhone, Mac Desktop, Web UI):
     /// 1. Encrypts, erasure-encodes, commits locally to disk, and publishes local group metadata in < 30 ms.
     /// 2. Immediately returns `Ok(ObjectMetadata)` so the file appears instantly in the UI.
@@ -2901,7 +2902,7 @@ impl HiveOrganism {
         }
 
         let threshold = self.cortex.genome().mitosis_access_threshold;
-        if hits == 0 || hits % threshold != 0 {
+        if hits == 0 || !hits.is_multiple_of(threshold) {
             return;
         }
         // Check if first data shard can be cloned to an additional fastest peer not yet holding it
@@ -3116,23 +3117,19 @@ impl HiveOrganism {
                         for (idx, corrupt_host) in needs_heal {
                             let shard_hash = &expected_hashes[idx];
                             let bytes = &reconstructed[idx];
-                            let target_id = if let Some(cid) = corrupt_host {
-                                if !self.immune.is_quarantined(&cid)
-                                    && self
-                                        .peers
-                                        .get(&cid)
-                                        .map(|p| p.info.is_storage_eligible()
-                                            && alive_nodes.iter().any(|node| node.id == cid))
-                                        .unwrap_or(false)
-                                {
-                                    Some(cid)
-                                } else {
-                                    None
-                                }
-                            } else {
-                                None
-                            }
-                            .or_else(|| {
+                            let target_id = corrupt_host
+                                .filter(|cid| {
+                                    !self.immune.is_quarantined(cid)
+                                        && self
+                                            .peers
+                                            .get(cid)
+                                            .map(|p| {
+                                                p.info.is_storage_eligible()
+                                                    && alive_nodes.iter().any(|node| node.id == *cid)
+                                            })
+                                            .unwrap_or(false)
+                                })
+                                .or_else(|| {
                                 alive_nodes
                                     .iter()
                                     .find(|n| !used_in_stripe.contains(&n.id))
@@ -3451,7 +3448,7 @@ impl HiveOrganism {
             .peers
             .iter()
             .filter(|e| e.value().is_remote())
-            .filter(|e| !e.value().is_s3_witness() || tick % 30 == 0)
+            .filter(|e| !e.value().is_s3_witness() || tick.is_multiple_of(30))
             .map(|e| (e.key().clone(), e.value().clone()))
             .collect();
 
@@ -3607,7 +3604,7 @@ impl HiveOrganism {
             self.peer_digests
                 .insert(sender_id.clone(), remote_bucket_digests.clone());
         }
-        let incoming_peers = std::iter::once(msg.sender).chain(msg.peers.into_iter());
+        let incoming_peers = std::iter::once(msg.sender).chain(msg.peers);
         for peer in incoming_peers {
             if peer.id == self.local_node_id || peer.is_virtual {
                 continue;
@@ -3890,7 +3887,7 @@ impl HiveOrganism {
                 interval.tick().await;
                 let _ = org6.migrate_from_aging_devices().await;
                 tick += 1;
-                if tick % 2 == 0 {
+                if tick.is_multiple_of(2) {
                     // Safe 120s grace window protects in-flight uploads from GC
                     let _ = org6.gc_orphan_shards(120);
                 }
@@ -3906,7 +3903,7 @@ impl HiveOrganism {
                 interval.tick().await;
                 let _ = org7.folder_sync.sync_all_enabled(&org7).await;
                 tick += 1;
-                if tick % 6 == 0 {
+                if tick.is_multiple_of(6) {
                     org7.refresh_local_telemetry();
                 }
             }
@@ -4794,7 +4791,7 @@ impl HiveOrganism {
                     .await
                 {
                     Ok(P2pResponse::Handshake(parsed)) => {
-                        handshake_resp = Some(parsed);
+                        handshake_resp = Some(*parsed);
                         break;
                     }
                     Ok(P2pResponse::Error { message }) => {
@@ -4838,7 +4835,7 @@ impl HiveOrganism {
             }
         }
 
-        let resp = handshake_resp.ok_or_else(|| S3FlyError::QuorumUnavailable(last_err))?;
+        let resp = handshake_resp.ok_or(S3FlyError::QuorumUnavailable(last_err))?;
         let mut group = resp.group;
         if group.id != magnet.group_id
             || !group.verify_join_proof(&self.local_node_id, &proof)
@@ -4854,19 +4851,19 @@ impl HiveOrganism {
         for dev in group.devices.values() {
             if dev.device_id != self.local_node_id {
                 if let Some(ir) = &dev.iroh_node_id {
-                    if !ir.is_empty() && Some(ir.as_str()) != self.iroh_node_id().as_deref() {
-                        if !iroh_seeders.contains(ir) {
-                            iroh_seeders.push(ir.clone());
-                        }
+                    if !ir.is_empty()
+                        && Some(ir.as_str()) != self.iroh_node_id().as_deref()
+                        && !iroh_seeders.contains(ir)
+                    {
+                        iroh_seeders.push(ir.clone());
                     }
                 }
                 if (dev.addr.starts_with("http://") || dev.addr.starts_with("https://"))
                     && !dev.addr.contains("127.0.0.1")
                     && !dev.addr.contains(":0")
+                    && !http_seeders.contains(&dev.addr)
                 {
-                    if !http_seeders.contains(&dev.addr) {
-                        http_seeders.push(dev.addr.clone());
-                    }
+                    http_seeders.push(dev.addr.clone());
                 }
             }
         }
@@ -5197,7 +5194,8 @@ impl HiveOrganism {
             let mut in_flight = FuturesUnordered::new();
             const MAX_CONCURRENCY: usize = 8;
 
-            let mut queue: Vec<(Option<String>, Option<String>, String, Vec<u8>)> =
+            type BurstShardJob = (Option<String>, Option<String>, String, Vec<u8>);
+            let mut queue: Vec<BurstShardJob> =
                 Vec::with_capacity(shards_data.len() * remote_peers.len());
             for (lan_http, remote_ir) in &remote_peers {
                 for (hash, bytes) in &shards_data {
@@ -5369,10 +5367,11 @@ impl HiveOrganism {
             if let (Some(p2p), Some(remote_ir)) = (&p2p_opt, &dev.iroh_node_id) {
                 if my_iroh.as_deref() != Some(remote_ir.as_str()) {
                     attempted_transport = true;
-                    if let Ok(P2pResponse::Sync(reply)) =
-                        p2p.request(remote_ir, &P2pRequest::Sync(msg.clone())).await
+                    if let Ok(P2pResponse::Sync(reply)) = p2p
+                        .request(remote_ir, &P2pRequest::Sync(Box::new(msg.clone())))
+                        .await
                     {
-                        reply_opt = Some(reply);
+                        reply_opt = Some(*reply);
                     }
                 }
             }
@@ -6811,7 +6810,7 @@ mod tests {
         .unwrap();
 
         let created = hive
-            .create_group("Family Hive", Some("family-hive".into()))
+            .create_group("Family Hive", Some("family-hive"))
             .unwrap();
         let group_id = created.group.id;
 

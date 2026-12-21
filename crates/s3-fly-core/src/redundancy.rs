@@ -207,6 +207,7 @@ pub fn classify_object(
 }
 
 /// Select the optimal hybrid redundancy strategy for an object given the available storage peers.
+#[allow(clippy::too_many_arguments)]
 pub fn select_hybrid_strategy(
     key: &str,
     content_type: &str,

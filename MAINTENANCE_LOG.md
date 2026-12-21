@@ -4,6 +4,31 @@ Automated maintenance entries for `samarthmahendraneu/s3-hive`.
 
 ---
 
+## 2026-12-21 — Workspace-Wide Clippy Zero-Warning Hardening, iOS FFI Safety Docs & CI Clippy Gate
+- **Branch**: `auto/2026-12-21-workspace-clippy-ci-gate`
+- **Summary**:
+  - **Core, Storage & Simulator Cleanup (`crates/s3-fly-core`, `crates/s3-fly-storage`, `crates/s3-fly-sim`)**:
+    - Replaced manual `if let Some` loops with `.flatten()` in `erasure.rs` and `lrc.rs`, replaced range-indexing loops with `.iter_mut().enumerate()` / `.iter().enumerate()` in `qr.rs` and `security.rs`, simplified boolean skip condition and used `.is_multiple_of(2)` in `qr.rs`, and annotated stable 8-argument signatures cleanly with `#[allow(clippy::too_many_arguments)]`.
+    - Simplified causal version sorting (`sort_by_key(causal_order_key)`) and snapshot iteration (`objs.values()`) in `crates/s3-fly-storage/src/metadata.rs`, and parenthesized operator precedence in `crates/s3-fly-sim/src/lib.rs` (preserving exact Seed 42 determinism).
+  - **Swarm Memory Footprint & Cleanups (`crates/s3-fly-swarm`)**:
+    - Boxed large `P2pRequest::Sync(Box<TorrentSyncMsg>)`, `P2pResponse::Handshake(Box<TorrentHandshakeResp>)`, and `P2pResponse::Sync(Box<TorrentSyncMsg>)` variants in `p2p.rs` (preserving identical `postcard` wire framing while slashing stack enum sizes from 552+ bytes to `<= 256` / `<= 128` bytes), and added unit test `p2p::tests::p2p_boxed_variants_stay_compact_and_wire_compatible`.
+    - Fixed `let_underscore_future` (`drop(node.spawn_accept_loop(...))`), doc comment paragraph break, `Option::filter`, `.is_multiple_of(...)`, collapsible `if` blocks, `ok_or`, redundant `.into_iter()` / `.into()`, and introduced named type aliases `GroupTorrentBundle` (`groups.rs`) and `BurstShardJob` (`organism.rs`).
+    - Replaced manual `div_ceil` and `match` with `.div_ceil(5)` and `matches!` in `dht.rs`.
+  - **Mobile FFI Safety Contracts (`crates/s3-fly-ios`, `crates/s3-fly-android`)**:
+    - Documented explicit `# Safety` pointer validity, nullability, NUL-termination, buffer-length, and caller-free contracts across all 27 `pub unsafe extern "C" fn` exports in `crates/s3-fly-ios/src/lib.rs`, and removed redundant `let _ = rt.block_on(...)` unit bindings in both mobile crates.
+  - **CI Lint Gate (`.github/workflows/pull-request.yml`)**:
+    - Added the `rust-clippy` job enforcing `cargo clippy --locked ... --all-targets --no-deps -- -D warnings` across all 10 portable and mobile FFI crates (`s3-fly-desktop` also verified at 0 warnings). Deferred workspace-wide `cargo fmt --check` until open `auto/*` PRs merge to avoid formatting merge conflicts.
+- **Verification**:
+  - `cargo clippy --locked -p s3-fly-core -p s3-fly-storage -p s3-fly-immune -p s3-fly-cortex -p s3-fly-swarm -p s3-fly-sim -p s3-fly-server -p s3-hive -p s3-fly-android -p s3-fly-ios --all-targets --no-deps -- -D warnings`: **passed (0 errors, 0 warnings)**.
+  - `cargo test --locked -p s3-fly-core -p s3-fly-storage -p s3-fly-immune -p s3-fly-cortex -p s3-fly-swarm -p s3-fly-sim -p s3-fly-server -p s3-hive`: **103 passed, 0 failed** (`core` 33, `cortex` 2, `immune` 2, `server` lib 20 + `s3_api` 13, `sim` 1, `storage` 13, `swarm` 19, `s3-hive` 0).
+  - `cargo test --locked -p s3-fly-android -p s3-fly-ios`: **2 passed, 0 failed**.
+  - `cargo check --locked -p s3-fly-desktop` & `cargo clippy --locked -p s3-fly-desktop --all-targets --no-deps -- -D warnings`: **passed (0 errors, 0 warnings)**.
+  - Workflow YAML validation (`yaml.safe_load` across `.github/workflows/*.yml`): **passed**.
+- **Next Priority**:
+  - Curate a `Good First Issues` contributor onboarding section in `CONTRIBUTING.md` (with verified file pointers, architecture map, and starter test commands across `s3-fly-core`, `web_ui.html`, `docs/recipes/`, and `scripts/`).
+
+---
+
 ## 2026-12-09 — GPUI Desktop UI Audit, Contrast Fixes, Global Transfer Dock & Zero-Warning Cleanup
 - **Branch**: `auto/2026-12-09-desktop-ui-contrast-transfer-polish`
 - **Summary**:

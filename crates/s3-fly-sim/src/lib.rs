@@ -418,7 +418,7 @@ fn simulate_architecture(
     cfg: &SimulationConfig,
     trace: &DeterministicTrace,
 ) -> ArchitectureMetrics {
-    let mut rng = ChaCha8Rng::seed_from_u64(cfg.seed ^ (arch as u64 + 1) * 0x9E37_79B9);
+    let mut rng = ChaCha8Rng::seed_from_u64(cfg.seed ^ ((arch as u64 + 1) * 0x9E37_79B9));
     let mut nodes = trace.nodes.clone();
     let total_nodes = nodes.len();
 

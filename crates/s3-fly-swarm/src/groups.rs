@@ -11,6 +11,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+/// Serialized metadata torrent paired with its `(piece_hash, bytes)` chunks.
+pub type GroupTorrentBundle = (MetadataTorrent, Vec<(String, Vec<u8>)>);
+
 /// Wire request sent by a device joining a Swarm Group via a `s3fly://join?...` magnet link.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TorrentHandshakeReq {
@@ -544,7 +547,7 @@ impl GroupRegistry {
         group: &SwarmGroup,
         full_catalog: &CatalogSnapshot,
         next_revision: u64,
-    ) -> Result<(MetadataTorrent, Vec<(String, Vec<u8>)>)> {
+    ) -> Result<GroupTorrentBundle> {
         let sliced = Self::slice_catalog_for_group(group, full_catalog);
         let bytes =
             serde_json::to_vec(&sliced).map_err(|e| S3FlyError::Serialization(e.to_string()))?;

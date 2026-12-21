@@ -112,7 +112,7 @@ impl AndroidHiveHandle {
 
         // Start NAT-traversing iroh QUIC P2P (bounded to 5s so offline boot never stalls UI)
         let hive_p2p = Arc::clone(&hive);
-        let _ = rt.block_on(async move {
+        rt.block_on(async move {
             let _ = tokio::time::timeout(
                 std::time::Duration::from_secs(5),
                 hive_p2p.start_iroh_p2p(),

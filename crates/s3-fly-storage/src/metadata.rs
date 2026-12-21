@@ -1534,7 +1534,7 @@ impl MetadataStore {
                 }
                 if key_dirty {
                     // Causal HLC ordering (falls back cleanly to created_at & revision_id)
-                    lversions.sort_by(|a, b| causal_order_key(a).cmp(&causal_order_key(b)));
+                    lversions.sort_by_key(causal_order_key);
                     refresh_is_latest(lversions);
                     dirty_objects.push((bname.clone(), key, lversions.clone()));
                 }
@@ -1608,7 +1608,7 @@ impl MetadataStore {
             if self.get_bucket(bname).is_err() {
                 let _ = self.create_bucket(bname, ErasureProfile::eleven_nines());
             }
-            for (_key, orig) in objs {
+            for orig in objs.values() {
                 let mut cloned = orig.clone();
                 // Preserve the exact version ID bound into the original AES-256-GCM AAD so
                 // restored encrypted objects remain authentic and decryptable even after we
