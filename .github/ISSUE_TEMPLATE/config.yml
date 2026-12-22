@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: Browse Good First Issues & contributor guide
+    url: https://github.com/samarthmahendraneu/s3-hive/blob/main/CONTRIBUTING.md#good-first-issues
+    about: Explore curated starter tasks across Rust core, Web PWA, ecosystem recipes, and test scripts.
   - name: Report a security vulnerability privately
     url: https://github.com/samarthmahendraneu/s3-hive/security/advisories/new
     about: Share vulnerability details with maintainers through a private GitHub report.

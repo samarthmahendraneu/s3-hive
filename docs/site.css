@@ -48,6 +48,16 @@ a {
   text-decoration: none;
 }
 
+:is(a, button):focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+:is([data-theme="dark"], .menu-overlay, .terminal-shell, .nav[data-nav-theme="dark"]) :is(a, button):focus-visible {
+  outline-color: var(--volt);
+}
+
 img {
   display: block;
   max-width: 100%;

@@ -468,6 +468,6 @@ ios/                  # Native SwiftUI iPhone & iPad Xcode project (PhotosPicker
 
 ## Contributing and license
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup and pull request guidance, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community standards. Report security issues through the private channel in [SECURITY.md](SECURITY.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, the crate map, curated [Good First Issues](CONTRIBUTING.md#good-first-issues), and pull request guidance, and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) for community standards. Report security issues through the private channel in [SECURITY.md](SECURITY.md).
 
 S3-Hive is available under the [MIT License](LICENSE). Vendored code retains its own license notices.

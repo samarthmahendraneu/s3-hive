@@ -4,6 +4,22 @@ Automated maintenance entries for `samarthmahendraneu/s3-hive`.
 
 ---
 
+## 2026-12-22 — Contributor Onboarding Handbook, Curated Good First Issues & Docs Accessibility Polish
+- **Branch**: `auto/2026-12-22-contributor-good-first-issues`
+- **Summary**:
+  - **Contributor Guide & Good First Issues (`CONTRIBUTING.md`)**: Expanded the 28-line contributor stub into a complete onboarding handbook with an 11-crate + native/formal/docs workspace map, exact verified Rust/mobile/desktop/clippy/S3-compat/Docker/Lean 4 test commands, GPUI (`docs/DESIGN_LANGUAGE.md` `.min_w_0()` & WCAG AA) and Web PWA accessibility guardrails, PR checklist, and 10 scoped **Good First Issues** across `crates/s3-fly-core` (`dedup.rs`, `qr.rs`, `placement.rs`, `durability.rs`), `crates/s3-fly-server/src/web_ui.html` & `docs/`, `docs/recipes/` & `desktop/`, and `scripts/` & `formal/`.
+  - **Discoverability & Issue Picker (`.github/ISSUE_TEMPLATE/config.yml`, `README.md`, `docs/index.html`)**: Added a direct `Browse Good First Issues & contributor guide` contact link in GitHub's New Issue picker, linked `Good First Issues` from `README.md`, added `CONTRIBUTE` to the GitHub Pages overlay menu, and added `Ecosystem Recipes` + `Good First Issues` to the GitHub Pages footer `DOCS` column.
+  - **GitHub Pages Keyboard Focus Accessibility (`docs/site.css`)**: Added theme-aware `:focus-visible` outlines (`--ink` on alabaster light surfaces and `--volt` on dark olive/overlay/terminal surfaces) for all interactive links and buttons.
+- **Verification**:
+  - `cargo test --locked -p s3-fly-core -p s3-fly-storage -p s3-fly-immune -p s3-fly-cortex -p s3-fly-swarm -p s3-fly-sim -p s3-fly-server -p s3-hive`: **102 passed, 0 failed** (`core` 33, `cortex` 2, `immune` 2, `server` lib 20 + `s3_api` 13, `sim` 1, `storage` 13, `swarm` 18, `s3-hive` 0).
+  - `cargo test --locked -p s3-fly-android -p s3-fly-ios`: **2 passed, 0 failed**.
+  - `cargo check --locked -p s3-fly-desktop`: **passed (0 errors, 0 warnings in `s3-fly-desktop`)**.
+  - YAML validation (`.github/ISSUE_TEMPLATE/config.yml`), relative file-link check on `CONTRIBUTING.md`, and `node --check docs/site.js`: **all passed**.
+- **Next Priority**:
+  - Build a zero-backend interactive Web UI sandbox tour / guided demo linked from `docs/index.html` (or implement `?` keyboard shortcut cheat-sheet + `j`/`k` row navigation in `crates/s3-fly-server/src/web_ui.html` once open `auto/*` PRs merge).
+
+---
+
 ## 2026-12-09 — GPUI Desktop UI Audit, Contrast Fixes, Global Transfer Dock & Zero-Warning Cleanup
 - **Branch**: `auto/2026-12-09-desktop-ui-contrast-transfer-polish`
 - **Summary**:
