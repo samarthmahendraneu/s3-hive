@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>S3-Hive — Interactive Web Sandbox &amp; Guided Tour</title>
+  <meta name="description" content="Try S3-Hive directly in your browser: upload a local file to watch RS(6,4)+LRC erasure sharding, kill up to 4 swarm devices and self-heal, unlock a Private Vault, and test the Ransomware Delete-Storm Shield." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%231E231A'/%3E%3Cpolygon points='32,8 52,20 52,44 32,56 12,44 12,20' fill='none' stroke='%23D2FF00' stroke-width='4.5' stroke-linejoin='round'/%3E%3Cpolygon points='32,20 42,26 42,38 32,44 22,38 22,26' fill='%23D2FF00'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="demo.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Top Architectural Toolbar (matching crates/s3-fly-server/src/web_ui.html) -->
+    <header class="topbar">
+      <div class="brand-group">
+        <a href="index.html" class="back-link" aria-label="Back to S3-Hive overview">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg>
+          <span>Docs</span>
+        </a>
+        <div class="brand">
+          <svg class="brand-cube" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+            <polygon points="18,3 31,10.5 18,18 5,10.5" fill="#fbbf24"/>
+            <polygon points="5,10.5 18,18 18,33 5,25.5" fill="#f97316"/>
+            <polygon points="31,10.5 18,18 18,33 31,25.5" fill="#18152b"/>
+            <polyline points="5,10.5 18,18 31,10.5" stroke="rgba(255,255,255,0.45)" stroke-width="1"/>
+          </svg>
+          <div>
+            <div class="brand-title">S3-Hive</div>
+            <div class="brand-sub">Web PWA Sandbox · 100% Local</div>
+          </div>
+        </div>
+        <span class="sandbox-pill" title="Runs entirely in browser memory with zero network uploads">Sandbox</span>
+      </div>
+
+      <nav class="nav-pill" role="tablist" aria-label="Sandbox workspace views">
+        <button class="nav-btn active" type="button" role="tab" aria-selected="true" data-view="drive" id="tab-drive">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+          <span>Drive</span>
+        </button>
+        <button class="nav-btn" type="button" role="tab" aria-selected="false" data-view="swarm" id="tab-swarm">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 20 7 20 17 12 22 4 17 4 7"/><circle cx="12" cy="12" r="2.5"/></svg>
+          <span>Swarm 3D</span>
+        </button>
+        <button class="nav-btn" type="button" role="tab" aria-selected="false" data-view="immune" id="tab-immune">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 4v5c0 5-3.5 8-7 9-3.5-1-7-4-7-9V7z"/></svg>
+          <span>Immune &amp; WORM</span>
+        </button>
+        <button class="nav-btn" type="button" role="tab" aria-selected="false" data-view="cli" id="tab-cli">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+          <span>S3 CLI</span>
+        </button>
+      </nav>
+
+      <div class="top-right">
+        <div class="search-wrap">
+          <svg class="ico search-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.35-4.35"/></svg>
+          <input id="search-input" class="search-input" type="search" placeholder="Filter objects..." aria-label="Filter objects in active bucket" />
+          <span class="kbd search-kbd" aria-hidden="true">/</span>
+        </div>
+        <button id="tour-reopen-btn" class="btn btn-sm" type="button" style="display:none">Guided Tour</button>
+        <button id="shortcuts-btn" class="icon-btn" type="button" aria-label="Keyboard shortcuts" title="Keyboard shortcuts (?)">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M8 15h8"/></svg>
+        </button>
+        <button id="theme-btn" class="icon-btn" type="button" aria-label="Toggle Studio Dark theme" title="Toggle Dark / Daylight theme (t)">
+          <svg id="theme-icon" class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Non-blocking Guided Tour Bar -->
+    <section class="tour-bar" id="tour-bar" aria-label="Interactive guided tour">
+      <div class="tour-left">
+        <span class="tour-step-badge" id="tour-step-badge">STEP 1 / 5</span>
+        <div class="tour-copy">
+          <span class="tour-title" id="tour-title">Upload &amp; Stripe with RS(6,4)+LRC</span>
+          <span class="tour-desc" id="tour-desc">Drop any local file (stays 100% in browser RAM) or click Sample Upload to see 10 erasure shards distribute across your devices.</span>
+        </div>
+      </div>
+      <div class="tour-actions">
+        <div class="tour-dots" id="tour-dots" aria-hidden="true"></div>
+        <button id="tour-action-btn" class="btn btn-primary btn-sm" type="button">Try This Step</button>
+        <button id="tour-next-btn" class="btn btn-sm" type="button">Next</button>
+        <button id="tour-hide-btn" class="btn-icon" type="button" aria-label="Dismiss guided tour" title="Hide tour">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+    </section>
+
+    <div class="body">
+      <!-- Left Spaces & Health Rail -->
+      <aside class="rail" aria-label="Spaces and swarm health">
+        <div class="rail-scroll">
+          <div>
+            <div class="rail-hdr">
+              <span>S3 Buckets</span>
+              <span class="mono">SigV4</span>
+            </div>
+            <div id="bucket-list"></div>
+          </div>
+
+          <div>
+            <div class="rail-hdr">
+              <span>Quick Chaos Drills</span>
+            </div>
+            <button class="rail-item" type="button" id="rail-kill-btn">
+              <span class="rail-item-left">
+                <span class="dot dot-red"></span>
+                <span class="rail-name">Kill 3 Devices</span>
+              </span>
+              <span class="rail-count">RS(6,4)</span>
+            </button>
+            <button class="rail-item" type="button" id="rail-heal-btn">
+              <span class="rail-item-left">
+                <span class="dot dot-green"></span>
+                <span class="rail-name">Macrophage LRC Heal</span>
+              </span>
+              <span class="rail-count">-93%</span>
+            </button>
+            <button class="rail-item" type="button" id="rail-ransom-btn">
+              <span class="rail-item-left">
+                <span class="dot dot-violet"></span>
+                <span class="rail-name">Ransomware Storm</span>
+              </span>
+              <span class="rail-count">WORM</span>
+            </button>
+            <button class="rail-item" type="button" id="rail-reset-btn">
+              <span class="rail-item-left">
+                <span class="dot dot-blue"></span>
+                <span class="rail-name">Reset Sandbox</span>
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div class="rail-card" aria-label="Live swarm quorum status">
+          <div class="rail-card-row">
+            <strong>Swarm Quorum</strong>
+            <span id="rail-quorum-badge" class="chip chip-green tnum">10 / 10 online</span>
+          </div>
+          <div class="meter-track" aria-hidden="true">
+            <div id="rail-quorum-fill" class="meter-fill" style="width:100%"></div>
+          </div>
+          <div class="rail-card-row" style="color:var(--ink-2)">
+            <span>Min read quorum</span>
+            <span class="mono tnum">6 shards</span>
+          </div>
+          <div class="rail-card-row" style="color:var(--ink-2)">
+            <span>WORM Shield</span>
+            <span id="rail-worm-status" class="mono" style="color:var(--emerald)">ARMED</span>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main Stage -->
+      <main class="main-col">
+        <div class="stage">
+          <!-- Non-blocking Live Burst-Sync Dock -->
+          <div class="burst-dock" id="burst-dock" role="status" aria-live="polite">
+            <div class="burst-meta">
+              <span class="chip chip-blue">BURST SYNC</span>
+              <span id="burst-label" style="font-weight:500">Encoding RS(6,4)+LRC shards...</span>
+            </div>
+            <div class="burst-progress">
+              <div class="meter-track"><div id="burst-fill" class="meter-fill" style="width:0%;background:var(--blue)"></div></div>
+            </div>
+            <span id="burst-pct" class="mono tnum" style="font-size:11.5px;color:var(--ink-2)">0%</span>
+          </div>
+
+          <!-- VIEW 1: DRIVE -->
+          <section class="view-panel active" id="view-drive" role="tabpanel" aria-labelledby="tab-drive">
+            <!-- 3 Privacy Lanes -->
+            <div class="lane-grid" role="group" aria-label="Privacy lanes">
+              <button class="lane-card active" type="button" data-lane="shared" aria-pressed="true">
+                <div class="lane-top">
+                  <span class="lane-name">Shared Space</span>
+                  <span id="lane-count-shared" class="chip chip-blue tnum">4 files</span>
+                </div>
+                <p class="lane-desc">RS(6,4)+LRC striped across your trusted Macs, NAS, phones, and optional Cloud Witness.</p>
+              </button>
+              <button class="lane-card" type="button" data-lane="vault" aria-pressed="false">
+                <div class="lane-top">
+                  <span class="lane-name">Private Vault</span>
+                  <span id="lane-count-vault" class="chip chip-violet tnum">2 locked</span>
+                </div>
+                <p class="lane-desc">Client-side Argon2id + AES-256-GCM sealed before sharding. Peers only hold blind ciphertext.</p>
+              </button>
+              <button class="lane-card" type="button" data-lane="local" aria-pressed="false">
+                <div class="lane-top">
+                  <span class="lane-name">Local Only</span>
+                  <span id="lane-count-local" class="chip chip-gold tnum">1 file</span>
+                </div>
+                <p class="lane-desc">Pinned strictly to this device with FastCDC dedup. Never replicated over LAN or QUIC.</p>
+              </button>
+            </div>
+
+            <!-- Vault Lock Gate (shown when Private Vault is locked) -->
+            <div class="vault-gate" id="vault-gate">
+              <div style="min-width:0;flex:1">
+                <div style="display:flex;align-items:center;gap:8px;margin-bottom:4px">
+                  <span class="chip chip-violet">ARGON2ID · AES-256-GCM</span>
+                  <strong>Private Vault is Sealed</strong>
+                </div>
+                <p style="font-size:12px;color:var(--ink-2)">
+                  In S3-Hive, Private Vault objects are encrypted on-device using a 16-word recovery phrase before any erasure shard leaves your machine.
+                </p>
+                <div class="vault-seed-box">
+                  Demo 16-word seed: <strong>amber cedar quartz honey orbit prism delta beacon frost harbor velvet matrix pulse canyon relay lotus</strong>
+                </div>
+              </div>
+              <button id="unlock-vault-btn" class="btn btn-violet" type="button">Unlock Private Vault</button>
+            </div>
+
+            <!-- Quiet Neutral Dropzone -->
+            <div class="dropzone" id="dropzone" tabindex="0" role="region" aria-label="Upload files to local browser sandbox">
+              <div class="dropzone-left">
+                <div class="drop-icon" aria-hidden="true">
+                  <svg class="ico ico-lg" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                </div>
+                <div style="min-width:0">
+                  <div class="drop-title">Drop any file here to test RS(6,4)+LRC sharding locally</div>
+                  <div class="drop-sub">Files are hashed in-browser via Web Crypto API and never uploaded over the internet.</div>
+                </div>
+              </div>
+              <div class="drop-actions">
+                <input id="file-picker" type="file" multiple class="sr-only" />
+                <button id="pick-file-btn" class="btn btn-sm" type="button">Choose Local File</button>
+                <button id="sample-upload-btn" class="btn btn-primary btn-sm" type="button">+ Upload Sample 4K Clip</button>
+              </div>
+            </div>
+
+            <!-- Object Table -->
+            <div class="card">
+              <div class="card-toolbar">
+                <div class="card-toolbar-left">
+                  <span class="card-title" id="active-bucket-title">s3://family-photos</span>
+                  <span class="chip" id="active-lane-chip">Shared Space</span>
+                  <span class="chip chip-green tnum" id="object-count-chip">4 objects</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <button id="lock-vault-btn" class="btn btn-sm" type="button" style="display:none">Lock Vault</button>
+                  <button id="verify-selected-btn" class="btn btn-green btn-sm" type="button">Verify BLAKE3 &amp; Quorum</button>
+                </div>
+              </div>
+              <div class="table-hdr" role="row">
+                <span>Object Key</span>
+                <span class="col-lane">Protection</span>
+                <span>Size</span>
+                <span style="text-align:right">Actions</span>
+              </div>
+              <div id="file-rows" role="list" aria-label="Objects in active bucket"></div>
+            </div>
+
+            <!-- Live RS(6,4)+LRC Shard Placement Inspector -->
+            <div class="card card-pad" id="shard-inspector">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+                <div>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <span class="card-title">Live RS(6,4)+LRC Shard Map</span>
+                    <span id="inspector-obj-name" class="chip chip-blue mono">family-trip-4k.mov</span>
+                    <span id="inspector-health-chip" class="chip chip-green tnum">10/10 intact · Readable</span>
+                  </div>
+                  <p style="font-size:11.5px;color:var(--ink-2);margin-top:3px">
+                    Click any shard cell below to toggle that host offline and test real-time quorum survival (any 6 of 10 shards reconstruct 100% of bytes).
+                  </p>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                  <button id="inspector-reconstruct-btn" class="btn btn-sm" type="button">Read &amp; Reconstruct</button>
+                  <button id="inspector-heal-btn" class="btn btn-green btn-sm" type="button">LRC Heal Missing</button>
+                </div>
+              </div>
+              <div class="inspector-grid" id="shard-grid" aria-label="10 erasure shards for selected object"></div>
+            </div>
+          </section>
+
+          <!-- VIEW 2: SWARM 3D HONEYCOMB -->
+          <section class="view-panel" id="view-swarm" role="tabpanel" aria-labelledby="tab-swarm">
+            <div class="kpi-strip">
+              <div class="kpi-card">
+                <span class="kpi-label">Active Quorum</span>
+                <span class="kpi-val tnum" id="kpi-online">10 / 10</span>
+                <span class="kpi-sub" id="kpi-quorum-note">4 fault tolerance remaining</span>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">Read Availability</span>
+                <span class="kpi-val tnum" id="kpi-avail">99.959%</span>
+                <span class="kpi-sub">Poisson-Binomial 224-node model</span>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">LRC Repair Traffic</span>
+                <span class="kpi-val tnum" id="kpi-lrc">-93.3%</span>
+                <span class="kpi-sub">Local parity group reconstruction</span>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">Transport Mesh</span>
+                <span class="kpi-val">LAN + QUIC</span>
+                <span class="kpi-sub">BEP-14 UDP + iroh 1.6 Ed25519</span>
+              </div>
+            </div>
+
+            <div class="hive-stage-card">
+              <div class="hive-stage-hdr">
+                <div>
+                  <div style="font-weight:650;font-size:13.5px">Live 3D Extruded Honeycomb Swarm</div>
+                  <div style="font-size:11.5px;color:#a0a6b5">Click any hexagonal cell to simulate hardware death, laptop sleep, or network drop — up to 4 offline devices keep 100% read quorum.</div>
+                </div>
+                <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
+                  <button id="swarm-kill3-btn" class="btn btn-red btn-sm" type="button">Kill 3 Devices</button>
+                  <button id="swarm-heal-btn" class="btn btn-green btn-sm" type="button">Macrophage Heal All</button>
+                </div>
+              </div>
+              <div class="hive-canvas-wrap">
+                <canvas id="hive-canvas" aria-label="Interactive 10-node hexagonal storage swarm diagram"></canvas>
+              </div>
+              <div class="hive-legend">
+                <span class="legend-item"><span class="dot dot-green"></span>Healthy Online Cell</span>
+                <span class="legend-item"><span class="dot dot-gold"></span>Bit-Rot Detected (Healing)</span>
+                <span class="legend-item"><span class="dot dot-red"></span>Offline / Unreachable</span>
+                <span class="legend-item"><span class="dot dot-violet"></span>Immune Quarantined Peer</span>
+              </div>
+            </div>
+
+            <div class="node-grid" id="node-grid" aria-label="Swarm device roster"></div>
+          </section>
+
+          <!-- VIEW 3: IMMUNE & WORM -->
+          <section class="view-panel" id="view-immune" role="tabpanel" aria-labelledby="tab-immune">
+            <div class="card card-pad">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
+                <div style="min-width:0;flex:1">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                    <span class="card-title">Adaptive Immune Defense &amp; WORM Snapshots</span>
+                    <span id="immune-state-chip" class="chip chip-green">SHIELD ARMED</span>
+                  </div>
+                  <p style="font-size:12px;color:var(--ink-2);margin-top:4px">
+                    Test how S3-Hive survives silent disk bit-rot and ransomware mass-delete attacks without a central coordinator.
+                  </p>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <button id="drill-bitrot-btn" class="btn btn-gold btn-sm" type="button">Inject Silent Bit-Rot</button>
+                  <button id="drill-ransom-btn" class="btn btn-red btn-sm" type="button">Simulate Ransomware Storm</button>
+                  <button id="drill-restore-btn" class="btn btn-green btn-sm" type="button">Restore WORM Snapshot</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="split-2">
+              <div class="card">
+                <div class="card-toolbar">
+                  <span class="card-title">Immune Event Telemetry</span>
+                  <span class="mono" style="font-size:11px;color:var(--ink-3)">s3-fly-immune</span>
+                </div>
+                <div class="event-log" id="immune-log" aria-live="polite"></div>
+              </div>
+
+              <div class="card">
+                <div class="card-toolbar">
+                  <span class="card-title">Immutable WORM Snapshots</span>
+                  <span class="chip chip-blue">HLC CRDT</span>
+                </div>
+                <div class="event-log" id="worm-list"></div>
+              </div>
+            </div>
+          </section>
+
+          <!-- VIEW 4: S3 CLI & REST SIMULATOR -->
+          <section class="view-panel" id="view-cli" role="tabpanel" aria-labelledby="tab-cli">
+            <div class="card">
+              <div class="card-toolbar">
+                <div class="card-toolbar-left">
+                  <span class="card-title">Drop-in Amazon S3 REST XML API</span>
+                  <span class="chip chip-blue mono" id="cli-target-chip">s3://family-photos/family-trip-4k.mov</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px">
+                  <button class="btn btn-sm cli-tool-btn active" type="button" data-tool="aws">AWS CLI v2</button>
+                  <button class="btn btn-sm cli-tool-btn" type="button" data-tool="rclone">rclone</button>
+                  <button class="btn btn-sm cli-tool-btn" type="button" data-tool="restic">restic</button>
+                  <button id="copy-cli-btn" class="btn btn-primary btn-sm" type="button">Copy Snippet</button>
+                </div>
+              </div>
+              <pre class="code-block" id="cli-snippet"></pre>
+            </div>
+
+            <div class="card">
+              <div class="card-toolbar">
+                <span class="card-title">Interactive SigV4 HTTP Wire Simulator</span>
+                <span class="mono" style="font-size:11px;color:var(--ink-3)">RFC 9110 Conditional &amp; Range Requests</span>
+              </div>
+              <div class="s3-sim-bar">
+                <button class="btn btn-sm s3-req-btn" type="button" data-req="head">HEAD (O(1) Metadata)</button>
+                <button class="btn btn-sm s3-req-btn" type="button" data-req="range">GET Range: bytes=0-65535 (206)</button>
+                <button class="btn btn-sm s3-req-btn" type="button" data-req="ifnone">GET If-None-Match (304)</button>
+                <button class="btn btn-sm s3-req-btn" type="button" data-req="put">PUT If-None-Match: * (412)</button>
+              </div>
+              <pre class="code-block" id="s3-wire-output"></pre>
+            </div>
+
+            <div class="card card-pad" style="display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap">
+              <div>
+                <div class="card-title">Ready to pool your real Macs, NAS, and phones?</div>
+                <div style="font-size:12px;color:var(--ink-2);margin-top:2px">MIT licensed, 11 pure-Rust crates, zero Electron, ~87 MiB RSS.</div>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                <a href="index.html#platforms" class="btn btn-primary">Download S3-Hive v0.1.2</a>
+                <a href="https://github.com/samarthmahendraneu/s3-hive" target="_blank" rel="noopener" class="btn">View Source on GitHub</a>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <!-- Mobile Bottom Navigation Bar -->
+    <nav class="mobile-nav" aria-label="Mobile workspace navigation">
+      <button class="mobile-nav-btn active" type="button" data-view="drive">
+        <svg class="ico ico-lg" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+        <span>Drive</span>
+      </button>
+      <button class="mobile-nav-btn" type="button" data-view="swarm">
+        <svg class="ico ico-lg" viewBox="0 0 24 24" aria-hidden="true"><polygon points="12 2 20 7 20 17 12 22 4 17 4 7"/><circle cx="12" cy="12" r="2.5"/></svg>
+        <span>Swarm</span>
+      </button>
+      <button class="mobile-nav-btn" type="button" data-view="immune">
+        <svg class="ico ico-lg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 4v5c0 5-3.5 8-7 9-3.5-1-7-4-7-9V7z"/></svg>
+        <span>Immune</span>
+      </button>
+      <button class="mobile-nav-btn" type="button" data-view="cli">
+        <svg class="ico ico-lg" viewBox="0 0 24 24" aria-hidden="true"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+        <span>S3 CLI</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- Keyboard Shortcuts Modal -->
+  <div class="modal-backdrop" id="shortcuts-modal" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title">
+    <div class="modal-dialog">
+      <div class="modal-hdr">
+        <strong id="shortcuts-title">Keyboard Shortcuts</strong>
+        <button id="shortcuts-close-btn" class="btn-icon" type="button" aria-label="Close shortcuts dialog">
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="shortcut-list">
+        <div class="shortcut-row"><span>Next / Previous row</span><span><span class="kbd">j</span> / <span class="kbd">k</span></span></div>
+        <div class="shortcut-row"><span>Filter objects</span><span class="kbd">/</span></div>
+        <div class="shortcut-row"><span>Switch workspace tab</span><span><span class="kbd">1</span>–<span class="kbd">4</span></span></div>
+        <div class="shortcut-row"><span>Toggle Dark / Light</span><span class="kbd">t</span></div>
+        <div class="shortcut-row"><span>Open shortcuts</span><span class="kbd">?</span></div>
+        <div class="shortcut-row"><span>Close modal</span><span class="kbd">Esc</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Live Toast Region -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="demo.js"></script>
+</body>
+</html>
