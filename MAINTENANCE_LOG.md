@@ -4,6 +4,30 @@ Automated maintenance entries for `samarthmahendraneu/s3-hive`.
 
 ---
 
+## 2026-12-25 — AWS S3 Bucket Policy Engine, Server Enforcement & Multi-Tenant NAS ACL Templates
+- **Branch**: `auto/2026-12-25-bucket-policy-acl-templates`
+- **Summary**:
+  - **Bucket Policy Engine & NAS Templates (`crates/s3-fly-core/src/policy.rs`, `crates/s3-fly-core/src/error.rs`, `crates/s3-fly-core/src/lib.rs`)**:
+    - Implemented AWS S3-compatible `BucketPolicy` JSON parsing, strict structural & target-bucket ARN validation (`400 MalformedPolicy` on malformed JSON, empty statements, invalid actions, or cross-bucket ARNs; `404 NoSuchBucketPolicy` when unset), and `ExplicitDeny > ExplicitAllow > ImplicitDeny` evaluation.
+    - Supported single-statement & array `Statement`, `Principal` / `NotPrincipal` (wildcards, IAM user/role ARN suffix matching), case-insensitive S3 action globs, non-backtracking O(N*M) ReDoS-safe wildcard matching, and `Condition` evaluation (`StringEquals`, `StringNotEquals`, `StringLike`, `StringNotLike` on `s3:prefix` and `aws:username`).
+    - Added 5 curated `PolicyTemplate` presets (`PublicReadOnly`, `FamilySharedNoDelete`, `AppendOnlyBackup`, `TeamPrefixIsolated`, `PrivateOwnerOnly`) with `DeviceCapability` swarm mapping and 5 unit tests covering validation, precedence, prefix conditions, owner lockout, and ReDoS resistance.
+  - **Live S3 Server Enforcement & Template API (`crates/s3-fly-server/src/router.rs`, `crates/s3-fly-server/tests/s3_api.rs`)**:
+    - Validated `PUT /{bucket}?policy` via `BucketPolicy::parse_and_validate` and updated `GET /{bucket}?policy` to return AWS-standard `404 NoSuchBucketPolicy`.
+    - Enforced `ExplicitDeny` across S3 bucket listing, bucket delete, object `GET`/`HEAD`/`PUT`/`DELETE` (including `s3:DeleteObjectVersion` and `CopyObject` source read), multipart operations, and batch `POST /{bucket}?delete`, while preserving owner `GET`/`PUT`/`DELETE ?policy` recovery access.
+    - Enabled safe anonymous read-only `s3:GetObject` / prefix-scoped `s3:ListBucket` when a `Common`-lane bucket explicitly grants `Principal: "*"`, while strictly blocking anonymous access to `PrivateVault` and `LocalOnly` buckets/objects.
+    - Added `GET /_fly/buckets/{bucket}/policy-templates` returning all 5 instantiated NAS templates as JSON, and added end-to-end HTTP integration test `s3_bucket_policy_validation_public_prefix_and_append_only_enforcement`.
+  - **Homelab / NAS ACL Guide (`docs/recipes/multi-tenant-nas-acl.md`, `docs/recipes/README.md`)**:
+    - Authored copy-pasteable `aws s3api put-bucket-policy` recipes for family shared media (no-delete guard), append-only Restic/Kopia backups, read-only LAN prefixes, small-team prefix isolation, owner lockout, and defense-in-depth pairing with Privacy Lanes and `DeviceCapability`.
+- **Verification**:
+  - `cargo test --locked -p s3-fly-core -p s3-fly-storage -p s3-fly-immune -p s3-fly-cortex -p s3-fly-swarm -p s3-fly-sim -p s3-fly-server -p s3-hive`: **108 passed, 0 failed** (`core` 38, `cortex` 2, `immune` 2, `server` lib 20 + `s3_api` 14, `sim` 1, `storage` 13, `swarm` 18, `s3-hive` 0).
+  - `cargo test --locked -p s3-fly-android -p s3-fly-ios`: **2 passed, 0 failed**.
+  - `cargo check --locked -p s3-fly-desktop`: **passed (0 errors, 0 warnings in `s3-fly-desktop`)**.
+  - `cargo clippy --locked -p s3-fly-server --no-deps`: **passed (0 errors, 0 warnings)**.
+- **Next Priority**:
+  - Author signed macOS `.app` notarization & Windows Authenticode setup docs (`desktop/CODE_SIGNING.md`), and review/merge open `auto/*` PRs onto `main`.
+
+---
+
 ## 2026-12-09 — GPUI Desktop UI Audit, Contrast Fixes, Global Transfer Dock & Zero-Warning Cleanup
 - **Branch**: `auto/2026-12-09-desktop-ui-contrast-transfer-polish`
 - **Summary**:

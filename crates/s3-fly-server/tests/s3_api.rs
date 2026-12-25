@@ -2588,3 +2588,287 @@ async fn s3_conditional_headers_ranges_multipart_and_presign_edge_cases() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dir_auth);
 }
+
+#[tokio::test]
+async fn s3_bucket_policy_validation_public_prefix_and_append_only_enforcement() {
+    use s3_fly_core::PolicyTemplate;
+
+    let dir = std::env::temp_dir().join(format!("s3-fly-policy-{}", Uuid::new_v4()));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let endpoint = format!("http://{addr}");
+    let creds = SigV4Credentials {
+        access_key: "nas-owner-key".into(),
+        secret_key: "nas-owner-secret".into(),
+        region: "us-east-1".into(),
+    };
+    let hive = HiveOrganism::boot(
+        &dir,
+        "bee-policy-01",
+        addr.to_string(),
+        "az-alpha",
+        0,
+        "policy-test-cluster",
+        creds.clone(),
+    )
+    .unwrap();
+    let app = s3_fly_server::build_router(hive, endpoint.clone());
+    tokio::spawn(async move {
+        axum::serve(listener, app).await.unwrap();
+    });
+
+    let client = Client::new();
+    let host_hdr = addr.to_string();
+
+    let send_signed = |method: &str, path: &str, query: &str, body: Vec<u8>, extra: Vec<(&str, &str)>| {
+        let client = client.clone();
+        let endpoint = endpoint.clone();
+        let host_hdr = host_hdr.clone();
+        let creds = creds.clone();
+        let method_owned = method.to_string();
+        let path_owned = path.to_string();
+        let query_owned = query.to_string();
+        let extra_owned: Vec<(String, String)> = extra
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        async move {
+            let sig_hdrs = sign_sigv4_headers(
+                &method_owned,
+                &path_owned,
+                &query_owned,
+                &host_hdr,
+                &body,
+                &creds,
+                Utc::now(),
+            );
+            let url = if query_owned.is_empty() {
+                format!("{endpoint}{path_owned}")
+            } else {
+                format!("{endpoint}{path_owned}?{query_owned}")
+            };
+            let mut req = match method_owned.as_str() {
+                "GET" => client.get(&url),
+                "PUT" => client.put(&url).body(body),
+                "POST" => client.post(&url).body(body),
+                "DELETE" => client.delete(&url),
+                "HEAD" => client.head(&url),
+                _ => unreachable!(),
+            };
+            for (k, v) in &sig_hdrs {
+                req = req.header(k.as_str(), v.as_str());
+            }
+            for (k, v) in &extra_owned {
+                req = req.header(k.as_str(), v.as_str());
+            }
+            req.send().await.unwrap()
+        }
+    };
+
+    // 1. Create bucket and upload Common + LocalOnly objects
+    assert_eq!(send_signed("PUT", "/family-nas", "", vec![], vec![]).await.status(), 200);
+    assert_eq!(
+        send_signed(
+            "PUT",
+            "/family-nas/public/album.txt",
+            "",
+            b"summer 2026 photos".to_vec(),
+            vec![],
+        )
+        .await
+        .status(),
+        200
+    );
+    assert_eq!(
+        send_signed(
+            "PUT",
+            "/family-nas/private/tax.txt",
+            "",
+            b"private tax filing".to_vec(),
+            vec![],
+        )
+        .await
+        .status(),
+        200
+    );
+    assert_eq!(
+        send_signed(
+            "PUT",
+            "/family-nas/public/local-secret.txt",
+            "",
+            b"local-only device file".to_vec(),
+            vec![("x-s3fly-scope", "local_only")],
+        )
+        .await
+        .status(),
+        200
+    );
+
+    // 2. GET ?policy before setting -> 404 NoSuchBucketPolicy
+    let no_pol = send_signed("GET", "/family-nas", "policy=", vec![], vec![]).await;
+    assert_eq!(no_pol.status(), 404);
+    assert!(no_pol.text().await.unwrap().contains("<Code>NoSuchBucketPolicy</Code>"));
+
+    // 3. PUT ?policy with malformed JSON or wrong bucket ARN -> 400 MalformedPolicy
+    let bad_json = send_signed("PUT", "/family-nas", "policy=", b"{bad-json".to_vec(), vec![]).await;
+    assert_eq!(bad_json.status(), 400);
+    assert!(bad_json.text().await.unwrap().contains("<Code>MalformedPolicy</Code>"));
+
+    let wrong_arn = PolicyTemplate::PublicReadOnly {
+        bucket: "other-bucket".into(),
+        prefix: Some("public".into()),
+        allow_list: true,
+    }
+    .to_pretty_json()
+    .unwrap();
+    let bad_arn = send_signed("PUT", "/family-nas", "policy=", wrong_arn.into_bytes(), vec![]).await;
+    assert_eq!(bad_arn.status(), 400);
+    assert!(bad_arn.text().await.unwrap().contains("<Code>MalformedPolicy</Code>"));
+
+    // 4. Attach PublicReadOnly policy scoped strictly to public/
+    let pub_policy = PolicyTemplate::PublicReadOnly {
+        bucket: "family-nas".into(),
+        prefix: Some("public".into()),
+        allow_list: true,
+    }
+    .to_pretty_json()
+    .unwrap();
+    assert_eq!(
+        send_signed("PUT", "/family-nas", "policy=", pub_policy.into_bytes(), vec![])
+            .await
+            .status(),
+        204
+    );
+
+    // Anonymous GET & HEAD inside public/ succeed without SigV4
+    let anon_get = client
+        .get(format!("{endpoint}/family-nas/public/album.txt"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anon_get.status(), 200);
+    assert_eq!(anon_get.text().await.unwrap(), "summer 2026 photos");
+
+    let anon_head = client
+        .head(format!("{endpoint}/family-nas/public/album.txt"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anon_head.status(), 200);
+
+    // Anonymous ListBucket scoped to prefix=public/ succeeds; prefix=private/ is blocked
+    let anon_list_ok = client
+        .get(format!("{endpoint}/family-nas?list-type=2&prefix=public/"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(anon_list_ok.status(), 200);
+    assert!(anon_list_ok.text().await.unwrap().contains("public/album.txt"));
+
+    assert_eq!(
+        client
+            .get(format!("{endpoint}/family-nas?list-type=2&prefix=private/"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+
+    // Anonymous GET outside public/ and anonymous PUT are blocked
+    assert_eq!(
+        client
+            .get(format!("{endpoint}/family-nas/private/tax.txt"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        client
+            .put(format!("{endpoint}/family-nas/public/hack.txt"))
+            .body("nope")
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+
+    // Privacy Lane hard boundary: LocalOnly object inside public/ is NEVER served anonymously
+    assert_eq!(
+        client
+            .get(format!("{endpoint}/family-nas/public/local-secret.txt"))
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+
+    // 5. Switch to AppendOnlyBackup policy -> authenticated DELETE & batch delete are denied
+    let append_only = PolicyTemplate::AppendOnlyBackup {
+        bucket: "family-nas".into(),
+        writers: vec![],
+    }
+    .to_pretty_json()
+    .unwrap();
+    assert_eq!(
+        send_signed("PUT", "/family-nas", "policy=", append_only.into_bytes(), vec![])
+            .await
+            .status(),
+        204
+    );
+
+    // Authenticated GET still works
+    assert_eq!(
+        send_signed("GET", "/family-nas/public/album.txt", "", vec![], vec![])
+            .await
+            .status(),
+        200
+    );
+
+    // Authenticated single DELETE is explicitly denied (403 AccessDenied)
+    let del_denied = send_signed("DELETE", "/family-nas/public/album.txt", "", vec![], vec![]).await;
+    assert_eq!(del_denied.status(), 403);
+    assert!(del_denied.text().await.unwrap().contains("<Code>AccessDenied</Code>"));
+
+    // Authenticated batch delete skips policy-denied keys (object survives!)
+    let batch_xml = b"<Delete><Object><Key>public/album.txt</Key></Object></Delete>".to_vec();
+    let batch_resp = send_signed("POST", "/family-nas", "delete=", batch_xml, vec![]).await;
+    assert_eq!(batch_resp.status(), 200);
+    assert!(!batch_resp.text().await.unwrap().contains("public/album.txt"));
+    assert_eq!(
+        send_signed("HEAD", "/family-nas/public/album.txt", "", vec![], vec![])
+            .await
+            .status(),
+        200
+    );
+
+    // 6. Owner deletes policy -> normal DELETE succeeds again
+    assert_eq!(
+        send_signed("DELETE", "/family-nas", "policy=", vec![], vec![])
+            .await
+            .status(),
+        204
+    );
+    assert_eq!(
+        send_signed("DELETE", "/family-nas/public/album.txt", "", vec![], vec![])
+            .await
+            .status(),
+        204
+    );
+
+    // 7. Policy templates API returns all 5 NAS templates for the bucket
+    let tpl_resp = client
+        .get(format!("{endpoint}/_fly/buckets/family-nas/policy-templates"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(tpl_resp.status(), 200);
+    let tpl_json: serde_json::Value = tpl_resp.json().await.unwrap();
+    assert_eq!(tpl_json.as_array().unwrap().len(), 5);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

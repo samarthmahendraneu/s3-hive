@@ -36,6 +36,12 @@ pub enum S3FlyError {
     #[error("Invalid argument: {0}")]
     InvalidArgument(String),
 
+    #[error("Malformed bucket policy: {0}")]
+    MalformedPolicy(String),
+
+    #[error("The bucket policy does not exist: {0}")]
+    NoSuchBucketPolicy(String),
+
     #[error("Access denied: {0}")]
     AccessDenied(String),
 
@@ -85,6 +91,8 @@ impl S3FlyError {
             Self::InvalidRange(_) => "InvalidRange",
             Self::PreconditionFailed(_) => "PreconditionFailed",
             Self::InvalidArgument(_) => "InvalidArgument",
+            Self::MalformedPolicy(_) => "MalformedPolicy",
+            Self::NoSuchBucketPolicy(_) => "NoSuchBucketPolicy",
             Self::AccessDenied(_) => "AccessDenied",
             Self::SignatureDoesNotMatch(_) => "SignatureDoesNotMatch",
             Self::SlowDown(_) => "SlowDown",
@@ -105,11 +113,13 @@ impl S3FlyError {
             Self::NoSuchBucket(_)
             | Self::NoSuchKey(_)
             | Self::NoSuchVersion(_)
-            | Self::NoSuchUpload(_) => 404,
+            | Self::NoSuchUpload(_)
+            | Self::NoSuchBucketPolicy(_) => 404,
             Self::BucketAlreadyOwnedByYou(_) | Self::BucketNotEmpty(_) => 409,
             Self::InvalidBucketName(_)
             | Self::InvalidPart(_)
             | Self::InvalidArgument(_)
+            | Self::MalformedPolicy(_)
             | Self::Serialization(_) => 400,
             Self::InvalidRange(_) => 416,
             Self::PreconditionFailed(_) => 412,

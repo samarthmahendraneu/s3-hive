@@ -15,8 +15,8 @@ use s3_fly_core::crypto::{
     sha256_hex, verify_presigned_query, verify_sigv4_header,
 };
 use s3_fly_core::{
-    DeviceClass, DeviceProfile, EncryptionConfig, S3FlyError, StorageVisibility, VersioningState,
-    ViewerContext,
+    BucketPolicy, DeviceClass, DeviceProfile, EncryptionConfig, PolicyDecision, PolicyEvalContext,
+    PolicyTemplate, S3FlyError, StorageVisibility, VersioningState, ViewerContext,
 };
 use s3_fly_swarm::{
     GossipMessage, HiveOrganism, S3WitnessConfig, TorrentHandshakeReq, TorrentSyncMsg,
@@ -109,6 +109,10 @@ pub fn build_router_with_options(
         .route(
             "/_fly/buckets/{bucket}/settings",
             post(fly_update_bucket_settings),
+        )
+        .route(
+            "/_fly/buckets/{bucket}/policy-templates",
+            get(fly_bucket_policy_templates),
         )
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -333,6 +337,71 @@ fn client_key_from_headers(headers: &HeaderMap) -> String {
         .to_string()
 }
 
+struct S3CallerContext {
+    principal: Option<String>,
+    anonymous_policy_read: bool,
+}
+
+fn load_bucket_policy(state: &AppState, bucket: &str) -> Option<(StorageVisibility, BucketPolicy)> {
+    let cfg = state.hive.get_bucket(bucket).ok()?;
+    let raw = cfg.policy_json.as_deref()?;
+    let policy = BucketPolicy::parse_and_validate(raw, bucket).ok()?;
+    Some((cfg.visibility, policy))
+}
+
+fn allows_anonymous_bucket_policy_read(
+    state: &AppState,
+    bucket: &str,
+    action: &str,
+    key: Option<&str>,
+    prefix: Option<&str>,
+) -> bool {
+    let Some((visibility, policy)) = load_bucket_policy(state, bucket) else {
+        return false;
+    };
+    // Private Vault and Local-Only buckets are never exposed to anonymous readers.
+    if visibility != StorageVisibility::Common {
+        return false;
+    }
+    policy.evaluate(&PolicyEvalContext {
+        principal: None,
+        action,
+        bucket,
+        key,
+        prefix,
+    }) == PolicyDecision::ExplicitAllow
+}
+
+fn enforce_bucket_policy(
+    state: &AppState,
+    bucket: &str,
+    principal: Option<&str>,
+    action: &str,
+    key: Option<&str>,
+    prefix: Option<&str>,
+    resource: &str,
+) -> std::result::Result<(), Response> {
+    let Some((_, policy)) = load_bucket_policy(state, bucket) else {
+        return Ok(());
+    };
+    if policy.evaluate(&PolicyEvalContext {
+        principal,
+        action,
+        bucket,
+        key,
+        prefix,
+    }) == PolicyDecision::ExplicitDeny
+    {
+        return Err(s3_err_response(
+            S3FlyError::AccessDenied(format!(
+                "Access denied by bucket policy for action '{action}'"
+            )),
+            resource,
+        ));
+    }
+    Ok(())
+}
+
 fn check_immune_and_presign(
     state: &AppState,
     method: &Method,
@@ -341,6 +410,18 @@ fn check_immune_and_presign(
     query: &BTreeMap<String, String>,
     body: &[u8],
 ) -> std::result::Result<(), Response> {
+    check_immune_and_presign_with_policy(state, method, uri, headers, query, body, None).map(|_| ())
+}
+
+fn check_immune_and_presign_with_policy(
+    state: &AppState,
+    method: &Method,
+    uri: &Uri,
+    headers: &HeaderMap,
+    query: &BTreeMap<String, String>,
+    body: &[u8],
+    anon_read_target: Option<(&str, &str, Option<&str>, Option<&str>)>,
+) -> std::result::Result<S3CallerContext, Response> {
     let client = client_key_from_headers(headers);
     if let Err(wait_ms) = state.hive.immune.check_rate_limit(&client) {
         return Err(s3_err_response(
@@ -350,6 +431,7 @@ fn check_immune_and_presign(
     }
 
     let mut authenticated = false;
+    let mut principal: Option<String> = None;
 
     if query.contains_key("X-Amz-Algorithm") {
         let host = headers
@@ -367,6 +449,7 @@ fn check_immune_and_presign(
             return Err(s3_err_response(e, uri.path()));
         }
         authenticated = true;
+        principal = Some(state.hive.creds.access_key.clone());
     } else if let Some(auth_hdr) = headers.get("authorization").and_then(|v| v.to_str().ok()) {
         if auth_hdr.starts_with("AWS4-HMAC-SHA256 ") {
             let mut hdr_map = BTreeMap::new();
@@ -408,15 +491,33 @@ fn check_immune_and_presign(
                 return Err(s3_err_response(e, uri.path()));
             }
             authenticated = true;
+            principal = Some(state.hive.creds.access_key.clone());
         }
     }
 
+    if !authenticated {
+        if state.web_auth.has_valid_session_token(headers) {
+            authenticated = true;
+            principal = Some(state.hive.creds.access_key.clone());
+        } else if let Some(viewer) =
+            extract_pass_token(headers, query.get("pass").map(String::as_str))
+                .and_then(|p| state.hive.resolve_viewer_by_pass(p))
+        {
+            authenticated = true;
+            principal = Some(viewer.bee_id);
+        }
+    }
+
+    let mut anonymous_policy_read = false;
     if state.require_s3_auth && !authenticated {
-        let is_ui_session = state.web_auth.has_valid_session_token(headers);
-        let has_valid_pass = extract_pass_token(headers, query.get("pass").map(String::as_str))
-            .and_then(|p| state.hive.resolve_viewer_by_pass(p))
-            .is_some();
-        if !is_ui_session && !has_valid_pass {
+        let allowed_by_policy = anon_read_target
+            .map(|(bkt, act, key, prefix)| {
+                allows_anonymous_bucket_policy_read(state, bkt, act, key, prefix)
+            })
+            .unwrap_or(false);
+        if allowed_by_policy {
+            anonymous_policy_read = true;
+        } else {
             return Err(s3_err_response(
                 S3FlyError::AccessDenied(
                     "S3 request requires AWS SigV4 Authorization header or presigned URL".into(),
@@ -426,7 +527,10 @@ fn check_immune_and_presign(
         }
     }
 
-    Ok(())
+    Ok(S3CallerContext {
+        principal,
+        anonymous_policy_read,
+    })
 }
 
 // =============================================================================
@@ -464,9 +568,32 @@ async fn s3_bucket_dispatch(
     body: Bytes,
 ) -> Response {
     let query = parse_query_map(&uri);
-    if let Err(resp) = check_immune_and_presign(&state, &method, &uri, &headers, &query, &body) {
-        return resp;
-    }
+    let is_bucket_list_read = method == Method::GET
+        && !query.contains_key("versioning")
+        && !query.contains_key("encryption")
+        && !query.contains_key("lifecycle")
+        && !query.contains_key("tagging")
+        && !query.contains_key("policy")
+        && !query.contains_key("cors")
+        && !query.contains_key("location")
+        && !query.contains_key("versions")
+        && !query.contains_key("uploads")
+        && !query.contains_key("delete");
+    let list_prefix = query.get("prefix").map(String::as_str).unwrap_or("");
+    let anon_target = is_bucket_list_read
+        .then_some((bucket.as_str(), "s3:ListBucket", None, Some(list_prefix)));
+    let caller = match check_immune_and_presign_with_policy(
+        &state,
+        &method,
+        &uri,
+        &headers,
+        &query,
+        &body,
+        anon_target,
+    ) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
     let resource = format!("/{bucket}");
     let body = match decode_aws_chunked_if_needed(&headers, body) {
         Ok(decoded) => decoded,
@@ -589,7 +716,9 @@ async fn s3_bucket_dispatch(
                     Some(pol) => (StatusCode::OK, [("content-type", "application/json")], pol)
                         .into_response(),
                     None => s3_err_response(
-                        S3FlyError::NoSuchKey("bucket policy not found".into()),
+                        S3FlyError::NoSuchBucketPolicy(format!(
+                            "The bucket policy does not exist for '{bucket}'"
+                        )),
                         &resource,
                     ),
                 },
@@ -597,6 +726,9 @@ async fn s3_bucket_dispatch(
             },
             Method::PUT => {
                 let pol = String::from_utf8_lossy(&body).to_string();
+                if let Err(e) = BucketPolicy::parse_and_validate(&pol, &bucket) {
+                    return s3_err_response(e, &resource);
+                }
                 match state.hive.set_bucket_policy(&bucket, Some(pol)) {
                     Ok(()) => StatusCode::NO_CONTENT.into_response(),
                     Err(e) => s3_err_response(e, &resource),
@@ -658,6 +790,20 @@ async fn s3_bucket_dispatch(
         let client = client_key_from_headers(&headers);
         let mut deleted = Vec::new();
         for key in keys {
+            let key_res = format!("/{bucket}/{key}");
+            if enforce_bucket_policy(
+                &state,
+                &bucket,
+                caller.principal.as_deref(),
+                "s3:DeleteObject",
+                Some(&key),
+                None,
+                &key_res,
+            )
+            .is_err()
+            {
+                continue;
+            }
             if state.hive.delete_object(&bucket, &key, None, &client).is_ok() {
                 deleted.push(key);
             }
@@ -671,10 +817,23 @@ async fn s3_bucket_dispatch(
             Ok(_) => (StatusCode::OK, [("location", resource.as_str())]).into_response(),
             Err(e) => s3_err_response(e, &resource),
         },
-        Method::DELETE => match state.hive.delete_bucket(&bucket) {
-            Ok(()) => StatusCode::NO_CONTENT.into_response(),
-            Err(e) => s3_err_response(e, &resource),
-        },
+        Method::DELETE => {
+            if let Err(resp) = enforce_bucket_policy(
+                &state,
+                &bucket,
+                caller.principal.as_deref(),
+                "s3:DeleteBucket",
+                None,
+                None,
+                &resource,
+            ) {
+                return resp;
+            }
+            match state.hive.delete_bucket(&bucket) {
+                Ok(()) => StatusCode::NO_CONTENT.into_response(),
+                Err(e) => s3_err_response(e, &resource),
+            }
+        }
         Method::HEAD => match state.hive.get_bucket(&bucket) {
             Ok(cfg) => (
                 StatusCode::OK,
@@ -688,6 +847,17 @@ async fn s3_bucket_dispatch(
         },
         Method::GET => {
             let prefix = query.get("prefix").map(String::as_str).unwrap_or("");
+            if let Err(resp) = enforce_bucket_policy(
+                &state,
+                &bucket,
+                caller.principal.as_deref(),
+                "s3:ListBucket",
+                None,
+                Some(prefix),
+                &resource,
+            ) {
+                return resp;
+            }
             let delimiter = query.get("delimiter").map(String::as_str);
             let max_keys = query
                 .get("max-keys")
@@ -722,9 +892,24 @@ async fn s3_object_dispatch(
     body: Bytes,
 ) -> Response {
     let query = parse_query_map(&uri);
-    if let Err(resp) = check_immune_and_presign(&state, &method, &uri, &headers, &query, &body) {
-        return resp;
-    }
+    let is_plain_object_read = (method == Method::GET || method == Method::HEAD)
+        && !query.contains_key("tagging")
+        && !query.contains_key("uploads")
+        && !query.contains_key("uploadId");
+    let anon_target = is_plain_object_read
+        .then_some((bucket.as_str(), "s3:GetObject", Some(key.as_str()), None));
+    let caller = match check_immune_and_presign_with_policy(
+        &state,
+        &method,
+        &uri,
+        &headers,
+        &query,
+        &body,
+        anon_target,
+    ) {
+        Ok(c) => c,
+        Err(resp) => return resp,
+    };
     let resource = format!("/{bucket}/{key}");
     // Decode AWS streaming SigV4 (`aws-chunked`) bodies (e.g. Restic/minio-go
     // uploads) after authentication, which already accepts STREAMING-*
@@ -763,6 +948,17 @@ async fn s3_object_dispatch(
 
     // Multipart upload initiation: POST /{bucket}/{key}?uploads
     if query.contains_key("uploads") && method == Method::POST {
+        if let Err(resp) = enforce_bucket_policy(
+            &state,
+            &bucket,
+            caller.principal.as_deref(),
+            "s3:PutObject",
+            Some(&key),
+            None,
+            &resource,
+        ) {
+            return resp;
+        }
         let ct = headers
             .get("content-type")
             .and_then(|v| v.to_str().ok())
@@ -780,6 +976,25 @@ async fn s3_object_dispatch(
 
     // Multipart operations keyed by ?uploadId=...
     if let Some(upload_id) = query.get("uploadId") {
+        let mp_action = match method {
+            Method::PUT | Method::POST => "s3:PutObject",
+            Method::DELETE => "s3:AbortMultipartUpload",
+            Method::GET => "s3:ListMultipartUploadParts",
+            _ => "",
+        };
+        if !mp_action.is_empty() {
+            if let Err(resp) = enforce_bucket_policy(
+                &state,
+                &bucket,
+                caller.principal.as_deref(),
+                mp_action,
+                Some(&key),
+                None,
+                &resource,
+            ) {
+                return resp;
+            }
+        }
         return match method {
             Method::PUT => {
                 let Some(part_num) = query.get("partNumber").and_then(|p| p.parse::<u32>().ok()) else {
@@ -821,6 +1036,17 @@ async fn s3_object_dispatch(
 
     match method {
         Method::PUT => {
+            if let Err(resp) = enforce_bucket_policy(
+                &state,
+                &bucket,
+                caller.principal.as_deref(),
+                "s3:PutObject",
+                Some(&key),
+                None,
+                &resource,
+            ) {
+                return resp;
+            }
             // CopyObject when x-amz-copy-source header is present
             if let Some(copy_src) = headers.get("x-amz-copy-source").and_then(|v| v.to_str().ok()) {
                 let decoded = percent_decode_str(copy_src).decode_utf8_lossy();
@@ -831,6 +1057,17 @@ async fn s3_object_dispatch(
                         &resource,
                     );
                 };
+                if let Err(resp) = enforce_bucket_policy(
+                    &state,
+                    src_b,
+                    caller.principal.as_deref(),
+                    "s3:GetObject",
+                    Some(src_k),
+                    None,
+                    &format!("/{src_b}/{src_k}"),
+                ) {
+                    return resp;
+                }
                 return match state.hive.copy_object(src_b, src_k, &bucket, &key).await {
                     Ok(meta) => xml_ok(xml::copy_object_xml(&meta)),
                     Err(e) => s3_err_response(e, &resource),
@@ -939,6 +1176,17 @@ async fn s3_object_dispatch(
         }
 
         Method::GET => {
+            if let Err(resp) = enforce_bucket_policy(
+                &state,
+                &bucket,
+                caller.principal.as_deref(),
+                "s3:GetObject",
+                Some(&key),
+                None,
+                &resource,
+            ) {
+                return resp;
+            }
             let viewer = match resolve_s3_viewer(&state, &headers, &query) {
                 Ok(v) => v,
                 Err(resp) => return resp,
@@ -951,6 +1199,15 @@ async fn s3_object_dispatch(
                 Ok(m) => m,
                 Err(e) => return s3_err_response(e, &resource),
             };
+            if caller.anonymous_policy_read && head_meta.storage_scope != StorageVisibility::Common {
+                return s3_err_response(
+                    S3FlyError::AccessDenied(
+                        "anonymous bucket policy cannot access Private Vault or Local-Only objects"
+                            .into(),
+                    ),
+                    &resource,
+                );
+            }
             if !viewer.can_view_object(&head_meta) {
                 return s3_err_response(
                     S3FlyError::AccessDenied("access denied for current viewer".into()),
@@ -1042,12 +1299,32 @@ async fn s3_object_dispatch(
         }
 
         Method::HEAD => {
+            if let Err(resp) = enforce_bucket_policy(
+                &state,
+                &bucket,
+                caller.principal.as_deref(),
+                "s3:GetObject",
+                Some(&key),
+                None,
+                &resource,
+            ) {
+                return resp;
+            }
             let viewer = match resolve_s3_viewer(&state, &headers, &query) {
                 Ok(v) => v,
                 Err(resp) => return resp,
             };
             match state.hive.head_object(&bucket, &key, version_id) {
                 Ok(meta) => {
+                    if caller.anonymous_policy_read && meta.storage_scope != StorageVisibility::Common {
+                        return s3_err_response(
+                            S3FlyError::AccessDenied(
+                                "anonymous bucket policy cannot access Private Vault or Local-Only objects"
+                                    .into(),
+                            ),
+                            &resource,
+                        );
+                    }
                     if !viewer.can_view_object(&meta) {
                         return s3_err_response(
                             S3FlyError::AccessDenied("access denied for current viewer".into()),
@@ -1078,6 +1355,22 @@ async fn s3_object_dispatch(
         }
 
         Method::DELETE => {
+            let delete_action = if version_id.is_some() {
+                "s3:DeleteObjectVersion"
+            } else {
+                "s3:DeleteObject"
+            };
+            if let Err(resp) = enforce_bucket_policy(
+                &state,
+                &bucket,
+                caller.principal.as_deref(),
+                delete_action,
+                Some(&key),
+                None,
+                &resource,
+            ) {
+                return resp;
+            }
             let viewer = match resolve_s3_viewer(&state, &headers, &query) {
                 Ok(v) => v,
                 Err(resp) => return resp,
@@ -2799,6 +3092,18 @@ async fn fly_update_bucket_settings(
         Ok(cfg) => (StatusCode::OK, Json(cfg)).into_response(),
         Err(e) => s3_err_response(e, "/_fly/buckets/settings"),
     }
+}
+
+async fn fly_bucket_policy_templates(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(bucket): Path<String>,
+) -> Response {
+    if !state.web_auth.is_authorized(&headers) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let templates = PolicyTemplate::catalog_for_bucket(&bucket);
+    (StatusCode::OK, Json(templates)).into_response()
 }
 
 #[derive(Deserialize)]

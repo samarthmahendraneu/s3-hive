@@ -8,6 +8,7 @@ Drop-in configurations for using S3-Hive as your encrypted, self-healing S3 back
 | **Nextcloud & Immich S3 Backends** | Photo libraries, family cloud drives, and automated offsite media sync | [immich-nextcloud-s3.md](immich-nextcloud-s3.md) |
 | **Homelab One-Click Templates** | Docker Compose + Tailscale, Unraid, TrueNAS SCALE, CasaOS, and Proxmox LXC | [homelab-templates.md](homelab-templates.md) |
 | **Cloudflare R2 & Backblaze B2 Cloud Witness** | Keeping `RS(6,4)` quorum alive when laptops sleep for pennies per month | [cloud-witness-r2-b2.md](cloud-witness-r2-b2.md) |
+| **Multi-Tenant Bucket ACL Policy Templates** | Family NAS no-delete guards, append-only backups, read-only LAN prefixes, and team isolation | [multi-tenant-nas-acl.md](multi-tenant-nas-acl.md) |
 
 ## Security Reminder
 
