@@ -1,6 +1,11 @@
 ; Inno Setup Installer Script for S3-Hive Windows Desktop App
 #define MyAppName "S3-Hive"
-#define MyAppVersion "0.1.0"
+#ifndef MyAppVersion
+  #define MyAppVersion "0.1.2"
+#endif
+#ifndef SourceDir
+  #define SourceDir "..\..\target\release"
+#endif
 #define MyAppPublisher "S3-Hive"
 #define MyAppExeName "s3-fly-desktop.exe"
 
@@ -29,9 +34,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-Source: "..\..\target\release\s3-fly-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\target\release\s3-fly-node.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
-Source: "..\..\target\release\s3-hive.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SourceDir}\s3-fly-desktop.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\s3-fly-node.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
+Source: "{#SourceDir}\s3-hive.exe"; DestDir: "{app}"; Flags: ignoreversion skipifsourcedoesntexist
 Source: "..\assets\s3-hive.svg"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

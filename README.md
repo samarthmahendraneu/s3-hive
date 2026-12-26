@@ -92,7 +92,7 @@ Grab desktop and mobile builds directly from **[GitHub Releases](https://github.
 | **Android** | [Android release `.apk`](https://github.com/samarthmahendraneu/s3-hive/releases/latest) | Signed release APK for in-place upgrades |
 | **iOS / iPadOS** | [`S3HiveApp-unsigned.ipa` + `XCFramework`](https://github.com/samarthmahendraneu/s3-hive/releases/latest) | Sideload via AltStore / SideStore / Sideloadly ([iOS guide](ios/README.md)) |
 
-Every release includes `SHA256SUMS.txt` so you can verify downloads locally with `sha256sum -c SHA256SUMS.txt`. Nightly branch builds are archived on [GitHub Actions](https://github.com/samarthmahendraneu/s3-hive/actions).
+Every release includes `SHA256SUMS.txt` so you can verify downloads locally with `sha256sum -c SHA256SUMS.txt`. Nightly branch builds are archived on [GitHub Actions](https://github.com/samarthmahendraneu/s3-hive/actions). Maintainers enabling signed macOS notarization or Windows Authenticode releases can follow [desktop/CODE_SIGNING.md](desktop/CODE_SIGNING.md).
 
 ---
 

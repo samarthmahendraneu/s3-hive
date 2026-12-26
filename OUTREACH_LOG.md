@@ -44,3 +44,36 @@ Architecture & wire spec: `PROTOCOL.md` and `docs/ARCHITECTURE.md`
 Contributing guide: `CONTRIBUTING.md`
 
 *(Transparency note: I used AI coding tools heavily under my architectural direction and verified behavior with automated S3-compat, Docker chaos, and deterministic simulation suites — feedback on rough edges, code quality, and missing S3 behaviors is very welcome!)*
+
+---
+
+## Draft #2 — Ready for Review (Status: `DRAFT`, Created `2026-12-26`)
+
+### Target Subreddit
+- **`r/selfhosted`** — Homelab / family NAS angle (distinct from Draft #1's `r/rust` architecture angle; publish only after reviewing open `auto/*` PRs or cutting `v0.1.3`, and never within 7 days of any previous live Reddit post).
+
+### Draft Post (`r/selfhosted` angle)
+**Title:**
+`S3-Hive (MIT, Pure Rust): Turn your Macs, Linux NAS boxes, and phones into a self-healing S3 object store (~87 MiB RAM, drop-in for restic & rclone)`
+
+**Body:**
+If you've ever wanted a self-hosted S3 store for `restic` backups or family files without running a dedicated rack of homogeneous servers, I've been building **S3-Hive** (`MIT`, pure Rust) to pool heterogeneous devices you already own — Macs, Linux homelab boxes, Windows PCs, Android, and iOS.
+
+**Why it's built for real homelabs (not just datacenters):**
+- **Survives sleeping laptops & drive wear**: Striped `RS(6,4)` + LRC erasure coding with live disk/battery/SMART wear telemetry, plus an optional encrypted **S3 Cloud Witness** (Cloudflare R2 / Backblaze B2 / S3) that holds opaque parity shards so quorum stays alive when personal devices go offline.
+- **Drop-in S3 API**: SigV4 REST XML server tested in CI against `aws` CLI v2, `rclone`, and `restic` (including RFC 9110 conditional headers, byte-range `206` seeks, streaming `aws-chunked` uploads, and multipart transfers).
+- **Zero-knowledge Private Vault + Ransomware Shield**: Per-file `Common`, `PrivateVault` (`AES-256-GCM` + Argon2id encrypted client-side before sharding), and `LocalOnly` lanes, paired with delete-storm detection and WORM snapshots.
+- **Native UIs (zero Electron)**: Lightweight embedded Web PWA (`/ui`), pure-Rust GPUI desktop app (`macOS`/`Linux`/`Windows`), and native Android/iOS apps — ~87 MiB RSS on the headless node.
+- **Verified**: 104 Rust unit/HTTP/FFI tests on `main`, a 5-container Docker chaos suite, and a 224-node deterministic simulator.
+
+**Good first areas if you'd like to kick the tires or contribute:**
+1. **Homelab recipes (`docs/recipes/`)**: Tested setup guides for Kopia, Duplicati, Synology/TrueNAS Docker Compose templates, or Kubernetes Velero.
+2. **S3 compatibility (`crates/s3-fly-server`)**: Live CORS preflight (`OPTIONS`) response enforcement, `GetObjectAttributes`, and additional `rclone`/`restic` edge-case tests.
+3. **Web PWA & Desktop UI (`crates/s3-fly-server/src/web_ui.html`, `crates/s3-fly-desktop`)**: Visual bucket policy / CORS editors, keyboard shortcuts, and responsive polish.
+4. **Release & packaging (`desktop/`, `packaging/`)**: Linux AppImage/Flatpak packaging and multi-host WAN benchmark profiles.
+
+Repo: https://github.com/samarthmahendraneu/s3-hive
+Quickstart (Docker / single binary / Homebrew): see `README.md`
+Contributing guide: `CONTRIBUTING.md`
+
+*(Disclosure: Built with heavy AI coding assistance under my architectural direction and verified via automated S3-compat CI, Docker chaos tests, and deterministic simulation — honest homelab feedback and rough-edge bug reports are super appreciated!)*

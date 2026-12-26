@@ -4,6 +4,31 @@ Automated maintenance entries for `samarthmahendraneu/s3-hive`.
 
 ---
 
+## 2026-12-26 — Signed macOS `.app` Notarization & Windows Authenticode Setup
+- **Branch**: `auto/2026-12-26-desktop-code-signing-notarization`
+- **Summary**:
+  - **macOS Hardened Runtime Signing & Multi-Mode Notarization (`desktop/macos/entitlements.plist`, `desktop/macos/build_macos_app.sh`)**:
+    - Added a clean Hardened Runtime `entitlements.plist` (zero relaxed JIT/library-validation flags) and replaced deprecated `codesign --deep` with Apple TN3127 inside-out signing (`s3-fly-node`, `s3-hive`, `s3-fly-desktop`, then `S3-Hive.app`), preserving ad-hoc fallback when Developer ID secrets are unset.
+    - Auto-extracted the workspace version from `Cargo.toml` (`0.1.2` fallback) and added support for all three `xcrun notarytool` auth modes (local keychain profile, App Store Connect API `.p8` key, and Apple ID app-specific password) followed by `xcrun stapler staple`, `xcrun stapler validate`, `spctl --assess --type execute`, and re-archiving via `ditto`.
+  - **Windows Authenticode Signing Pipeline (`desktop/windows/build_windows_packages.ps1`, `desktop/windows/s3-hive.iss`)**:
+    - Added automatic Windows SDK `signtool.exe` discovery and `Invoke-AuthenticodeSign` (SHA-256 + RFC 3161 timestamping via `http://timestamp.digicert.com` or `WINDOWS_TIMESTAMP_URL`) supporting both `.pfx` files (`WINDOWS_CERT_PFX_PATH` + `WINDOWS_CERT_PASSWORD`) and certificate store / HSM SHA-1 thumbprints (`WINDOWS_CERT_THUMBPRINT`), plus `Get-AuthenticodeSignature` verification.
+    - Signed staged binaries before archiving `s3-hive-windows-x86_64.zip`, updated `s3-hive.iss` to accept `/DMyAppVersion` and `/DSourceDir` so the Inno Setup `.exe` installer bundles already-signed executables, and signed the generated `S3-Hive-Setup-<ver>-x64.exe` installer itself.
+  - **GitHub Actions Optional Signing Secrets (`.github/workflows/desktop-build.yml`)**:
+    - Wired optional secret decoding into `build-macos` (ephemeral `${RUNNER_TEMP}` keychain with random password, `set-key-partition-list`, `.p8` API key or Apple ID env export) and `build-windows` (ephemeral `${RUNNER_TEMP}\s3hive-codesign.pfx`) with `if: always()` credential cleanup, mirroring `android-build.yml`.
+  - **Maintainer Runbook & Docs (`desktop/CODE_SIGNING.md`, `README.md`, `ROADMAP.md`, `OUTREACH_LOG.md`)**:
+    - Authored `desktop/CODE_SIGNING.md` with step-by-step Apple Developer ID / `notarytool` and Windows Authenticode setup, GitHub Secrets tables, local signing commands, verification checks, CI security hygiene, and troubleshooting; linked it from `README.md` and added a cadence-safe `r/selfhosted` milestone draft (`Draft #2`) to `OUTREACH_LOG.md`.
+- **Verification**:
+  - `bash -n desktop/macos/build_macos_app.sh` & `plutil -lint desktop/macos/entitlements.plist`: **passed** (`OK`).
+  - `.github/workflows/desktop-build.yml` YAML validation: **passed** (`['build-linux', 'build-windows', 'build-macos']`).
+  - Live macOS inside-out signing smoke test (`/tmp` stub Mach-O binaries -> `desktop/macos/build_macos_app.sh` -> `plutil -lint Info.plist` -> `codesign --verify --deep --strict --verbose=2 S3-Hive.app`): **passed** (`valid on disk`, `satisfies its Designated Requirement`).
+  - `cargo test --locked -p s3-fly-core -p s3-fly-storage -p s3-fly-immune -p s3-fly-cortex -p s3-fly-swarm -p s3-fly-sim -p s3-fly-server -p s3-hive`: **102 passed, 0 failed** (`core` 33, `cortex` 2, `immune` 2, `server` lib 20 + `s3_api` 13, `sim` 1, `storage` 13, `swarm` 18, `s3-hive` 0).
+  - `cargo test --locked -p s3-fly-android -p s3-fly-ios`: **2 passed, 0 failed**.
+  - `cargo check --locked -p s3-fly-desktop`: **passed (0 errors, 0 warnings in `s3-fly-desktop`)**.
+- **Next Priority**:
+  - Implement live S3 bucket CORS preflight (`OPTIONS`) & `Access-Control-*` response enforcement with `GetObjectAttributes` / `PutObjectTagging` HTTP integration tests, and review/merge open `auto/*` PRs onto `main` for `v0.1.3`.
+
+---
+
 ## 2026-12-09 — GPUI Desktop UI Audit, Contrast Fixes, Global Transfer Dock & Zero-Warning Cleanup
 - **Branch**: `auto/2026-12-09-desktop-ui-contrast-transfer-polish`
 - **Summary**:

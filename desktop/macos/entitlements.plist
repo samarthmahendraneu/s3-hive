@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  macOS Hardened Runtime entitlements for S3-Hive.app (Developer ID distribution).
+  S3-Hive is a pure-Rust GPUI/Metal + iroh QUIC + Axum desktop app and does NOT
+  require relaxed JIT, unsigned-executable-memory, or disable-library-validation
+  entitlements, keeping Apple notarization strict and clean.
+-->
+<plist version="1.0">
+<dict>
+</dict>
+</plist>

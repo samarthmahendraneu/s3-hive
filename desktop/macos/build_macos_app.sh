@@ -2,10 +2,12 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
-VERSION="${S3_HIVE_VERSION:-0.1.0}"
+WORKSPACE_VERSION="$(awk -F'"' '/^\[workspace\.package\]/{in_sec=1; next} /^\[/{in_sec=0} in_sec && /^version *=/{print $2; exit}' "${ROOT_DIR}/Cargo.toml")"
+VERSION="${S3_HIVE_VERSION:-${WORKSPACE_VERSION:-0.1.2}}"
 ARCH="$(uname -m)"
 DIST_DIR="${ROOT_DIR}/dist/macos"
 APP_DIR="${DIST_DIR}/S3-Hive.app"
+ENTITLEMENTS_PLIST="${ROOT_DIR}/desktop/macos/entitlements.plist"
 DESKTOP_BIN="${ROOT_DIR}/target/release/s3-fly-desktop"
 NODE_BIN="${ROOT_DIR}/target/release/s3-fly-node"
 HIVE_BIN="${ROOT_DIR}/target/release/s3-hive"
@@ -54,31 +56,82 @@ cat > "${APP_DIR}/Contents/Info.plist" <<EOF
 </plist>
 EOF
 
-# Sign bundle cleanly before archiving: Developer ID if configured, otherwise ad-hoc so
-# Apple Silicon Gatekeeper does not treat unsigned binaries as corrupt/damaged.
+sign_target() {
+  local target="$1"
+  local -a args=(--force)
+  if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+    args+=(--options runtime --timestamp --sign "${APPLE_SIGNING_IDENTITY}")
+    if [[ -f "${ENTITLEMENTS_PLIST}" ]]; then
+      args+=(--entitlements "${ENTITLEMENTS_PLIST}")
+    fi
+    if [[ -n "${APPLE_KEYCHAIN_PATH:-}" ]]; then
+      args+=(--keychain "${APPLE_KEYCHAIN_PATH}")
+    fi
+  else
+    args+=(--sign -)
+  fi
+  codesign "${args[@]}" "${target}"
+}
+
+archive_app() {
+  local out_zip="$1"
+  rm -f "${out_zip}"
+  if command -v ditto >/dev/null 2>&1; then
+    ditto -c -k --sequesterRsrc --keepParent "${APP_DIR}" "${out_zip}"
+  else
+    (cd "${DIST_DIR}" && zip -r -y "${out_zip}" S3-Hive.app)
+  fi
+}
+
+# Sign inside-out (nested executables first, then outer .app bundle) per Apple TN3127.
+# Uses Developer ID + Hardened Runtime when APPLE_SIGNING_IDENTITY is configured,
+# otherwise falls back to ad-hoc signing so Apple Silicon does not reject the bundle as damaged.
 if command -v codesign >/dev/null 2>&1; then
   if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
-    codesign --force --deep --options runtime --timestamp --sign "${APPLE_SIGNING_IDENTITY}" "${APP_DIR}"
+    echo "Signing S3-Hive.app with Developer ID identity (Hardened Runtime + secure timestamp)..."
   else
-    codesign --force --deep --sign - "${APP_DIR}"
+    echo "APPLE_SIGNING_IDENTITY not set; applying ad-hoc signature (see desktop/CODE_SIGNING.md)."
   fi
+
+  for bin in "${APP_DIR}/Contents/MacOS/s3-fly-node" "${APP_DIR}/Contents/MacOS/s3-hive" "${APP_DIR}/Contents/MacOS/s3-fly-desktop"; do
+    if [[ -f "${bin}" ]]; then
+      sign_target "${bin}"
+    fi
+  done
+  sign_target "${APP_DIR}"
   codesign --verify --deep --strict --verbose=2 "${APP_DIR}"
 fi
 
 ZIP_OUT="${DIST_DIR}/S3-Hive-macOS-${ARCH}.zip"
-if command -v ditto >/dev/null 2>&1; then
-  ditto -c -k --sequesterRsrc --keepParent "${APP_DIR}" "${ZIP_OUT}"
-else
-  (cd "${DIST_DIR}" && zip -r -y "${ZIP_OUT}" S3-Hive.app)
-fi
+archive_app "${ZIP_OUT}"
 
-if [[ -n "${APPLE_SIGNING_IDENTITY:-}" && -n "${APPLE_NOTARY_PROFILE:-}" ]] && command -v xcrun >/dev/null 2>&1; then
-  xcrun notarytool submit "${ZIP_OUT}" --keychain-profile "${APPLE_NOTARY_PROFILE}" --wait
-  xcrun stapler staple "${APP_DIR}"
-  if command -v ditto >/dev/null 2>&1; then
-    ditto -c -k --sequesterRsrc --keepParent "${APP_DIR}" "${ZIP_OUT}"
+# Optional Apple notarization & stapling when Developer ID signing and notary credentials are present.
+if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]] && command -v xcrun >/dev/null 2>&1; then
+  NOTARY_MODE=""
+  NOTARY_ARGS=()
+  if [[ -n "${APPLE_NOTARY_PROFILE:-}" ]]; then
+    NOTARY_MODE="keychain profile"
+    NOTARY_ARGS=(--keychain-profile "${APPLE_NOTARY_PROFILE}")
+  elif [[ -n "${APPLE_API_KEY_PATH:-}" && -n "${APPLE_API_KEY_ID:-}" && -n "${APPLE_API_ISSUER_ID:-}" ]]; then
+    NOTARY_MODE="App Store Connect API key"
+    NOTARY_ARGS=(--key "${APPLE_API_KEY_PATH}" --key-id "${APPLE_API_KEY_ID}" --issuer "${APPLE_API_ISSUER_ID}")
+  elif [[ -n "${APPLE_ID:-}" && -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" && -n "${APPLE_TEAM_ID:-}" ]]; then
+    NOTARY_MODE="Apple ID app-specific password"
+    NOTARY_ARGS=(--apple-id "${APPLE_ID}" --password "${APPLE_APP_SPECIFIC_PASSWORD}" --team-id "${APPLE_TEAM_ID}")
+  fi
+
+  if [[ -n "${NOTARY_MODE}" ]]; then
+    echo "Submitting ${ZIP_OUT} for Apple notarization via ${NOTARY_MODE}..."
+    xcrun notarytool submit "${ZIP_OUT}" "${NOTARY_ARGS[@]}" --wait
+    xcrun stapler staple "${APP_DIR}"
+    xcrun stapler validate "${APP_DIR}"
+    if command -v spctl >/dev/null 2>&1; then
+      spctl --assess --type execute --verbose=4 "${APP_DIR}"
+    fi
+    archive_app "${ZIP_OUT}"
+    echo "Notarized, stapled, and re-archived ${ZIP_OUT}"
   else
-    (cd "${DIST_DIR}" && zip -r -y "${ZIP_OUT}" S3-Hive.app)
+    echo "Developer ID signed, but no notarization credentials configured; skipping notarytool."
   fi
 fi
 
