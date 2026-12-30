@@ -11,6 +11,13 @@ cargo test --locked -p s3-fly-core -p s3-fly-storage -p s3-fly-immune \
   -p s3-fly-cortex -p s3-fly-swarm -p s3-fly-sim -p s3-fly-server
 ```
 
+If you change the web UI, run its browser tests too. Each test starts its own server with an empty data folder.
+
+```sh
+cargo build --locked -p s3-hive
+cd tests/web-ui && npm ci && npx playwright install chromium && npm test
+```
+
 For other areas, use the setup for the platform or component you changed.
 
 | Area | Setup |

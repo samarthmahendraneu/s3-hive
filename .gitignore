@@ -38,3 +38,8 @@ android/app/build/
 android/app/src/main/jniLibs/
 /ios/Frameworks/S3HiveCore.xcframework/
 xcuserdata/
+
+# Browser test output
+tests/web-ui/node_modules/
+tests/web-ui/test-results/
+tests/web-ui/playwright-report/
