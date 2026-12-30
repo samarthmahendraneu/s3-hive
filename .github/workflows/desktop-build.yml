@@ -2,6 +2,12 @@ name: Build Native Desktop Apps (Linux, Windows, macOS)
 
 on:
   workflow_call:
+    inputs:
+      version:
+        description: Version to stamp on the packages (release tag without the v)
+        type: string
+        required: false
+        default: ''
   workflow_dispatch:
   push:
     branches: [ main ]
@@ -20,6 +26,33 @@ on:
       - 'crates/vendor/xattr/**'
       - 'desktop/**'
       - '.github/workflows/desktop-build.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/s3-fly-core/**'
+      - 'crates/s3-fly-storage/**'
+      - 'crates/s3-fly-immune/**'
+      - 'crates/s3-fly-cortex/**'
+      - 'crates/s3-fly-swarm/**'
+      - 'crates/s3-fly-sim/**'
+      - 'crates/s3-fly-server/**'
+      - 'crates/s3-fly-desktop/**'
+      - 'crates/s3-hive/**'
+      - 'crates/vendor/xattr/**'
+      - 'desktop/**'
+      - '.github/workflows/desktop-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  S3_HIVE_VERSION: ${{ inputs.version }}
 
 jobs:
   build-linux:
@@ -47,8 +80,8 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Run core workspace unit tests on Linux
-        run: cargo test -p s3-fly-core -p s3-fly-storage -p s3-fly-swarm
+      - name: Run core workspace and desktop unit tests on Linux
+        run: cargo test -p s3-fly-core -p s3-fly-storage -p s3-fly-swarm -p s3-fly-desktop
 
       - name: Build s3-fly-desktop, s3-fly-node, and s3-hive (release)
         run: cargo build --release -p s3-fly-desktop -p s3-fly-server -p s3-hive
@@ -57,6 +90,14 @@ jobs:
         run: |
           chmod +x desktop/linux/build_linux_packages.sh
           ./desktop/linux/build_linux_packages.sh
+
+      - name: Install the .deb and start the server from it
+        run: |
+          sudo apt-get install -y ./dist/linux/*.deb
+          s3-hive --version
+          s3-hive --bind 127.0.0.1:9000 --data-dir "${RUNNER_TEMP}/hive" --disable-iroh &
+          curl -fsS --retry 20 --retry-delay 1 --retry-connrefused -o /dev/null http://127.0.0.1:9000/ui
+          kill %1
 
       - name: Upload Linux desktop packages
         uses: actions/upload-artifact@v4
