@@ -2,12 +2,22 @@ use s3_fly_sim::{run_deterministic_comparison, SimulationConfig};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let seed: u64 = args
+    let seed = match args
         .iter()
-        .position(|a| a == "--seed")
-        .and_then(|i| args.get(i + 1))
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(42);
+        .position(|arg| arg == "--seed" || arg.starts_with("--seed="))
+    {
+        None => 42,
+        Some(index) => {
+            let value = args[index]
+                .strip_prefix("--seed=")
+                .or_else(|| args.get(index + 1).map(String::as_str));
+            let Some(seed) = value.and_then(|value| value.parse::<u64>().ok()) else {
+                eprintln!("error: --seed requires an unsigned 64-bit integer (use --seed 42 or --seed=42)");
+                std::process::exit(2);
+            };
+            seed
+        }
+    };
     let json_out = args
         .iter()
         .position(|a| a == "--json-out")
