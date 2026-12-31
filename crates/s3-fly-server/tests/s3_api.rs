@@ -756,14 +756,20 @@ async fn web_ui_search_folder_browser_passcode_and_zero_knowledge_private_vault_
     let (mac_b, dir_b) = spawn_test_server(0, "macbook-bob").await;
     let client = Client::new();
 
-    // 1. S3-Hive 3D Web UI served cleanly at /ui (without legacy Retina canvas blowup!)
+    // 1. The web UI is served at /ui with its own typeface (without legacy Retina canvas blowup!)
     let ui_resp = client.get(format!("{mac_a}/ui")).send().await.unwrap();
     assert_eq!(ui_resp.status(), 200);
     let html = ui_resp.text().await.unwrap();
-    assert!(html.contains("S3-Hive — Bio-Distributed Cloud"));
+    assert!(html.contains("<title>S3-Hive</title>"));
     assert!(html.contains("openSearch()"));
     assert!(html.contains("c.dataset.h"));
     assert!(!html.contains("getAttribute('height')"));
+    for font in ["figtree-latin.woff2", "figtree-latin-ext.woff2"] {
+        assert!(html.contains(&format!("/ui/{font}")));
+        let resp = client.get(format!("{mac_a}/ui/{font}")).send().await.unwrap();
+        assert_eq!(resp.headers()["content-type"], "font/woff2");
+        assert!(resp.bytes().await.unwrap().starts_with(b"wOF2"));
+    }
 
     // 2. Mac A creates a Passphrase Swarm Group + Common bucket + Zero-Knowledge Private Vault + Local Only
     let grp: serde_json::Value = client
@@ -2876,6 +2882,7 @@ async fn files_saved_before_a_second_computer_joined_get_copied_to_it() {
     a.hive.create_bucket("family").unwrap();
     let photo = vec![9u8; 300_000];
     a.save("old.jpg", &photo).await;
+    a.save("empty folder/", b"").await; // a folder is not a file that can be lost
 
     let b = TestHost::start("nas").await;
     b.join(&a);

@@ -615,7 +615,7 @@ def test_14_web_ui_pwa_manifest_and_lan_passcode():
     st, _, html_raw = http_req("GET", f"{NODES[1]}/ui")
     html = html_raw.decode("utf-8")
     assert st == 200
-    assert "S3-Hive — Bio-Distributed Cloud" in html
+    assert "<title>S3-Hive</title>" in html
     assert "c.dataset.h" in html
     assert "getAttribute('height')" not in html
 
