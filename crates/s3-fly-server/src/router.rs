@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use uuid::Uuid;
 
 #[derive(Clone)]
@@ -57,17 +57,26 @@ pub fn build_router_with_options(
     web_auth: Arc<WebUiAuth>,
     require_s3_auth: bool,
 ) -> Router {
+    build_router_with_cors(hive, endpoint_url, web_auth, require_s3_auth, &[])
+}
+
+/// Same as [`build_router_with_options`], plus browser origins allowed to call the S3 API.
+///
+/// `cors_origins` applies to the S3 routes only. The `/_fly/*` control API and `/_peer/*` RPC never
+/// answer cross-origin requests: a page on another site must not be able to drive this node.
+pub fn build_router_with_cors(
+    hive: Arc<HiveOrganism>,
+    endpoint_url: String,
+    web_auth: Arc<WebUiAuth>,
+    require_s3_auth: bool,
+    cors_origins: &[String],
+) -> Router {
     let state = AppState {
         hive,
         endpoint_url,
         web_auth,
         require_s3_auth,
     };
-
-    let cors = CorsLayer::new()
-        .allow_origin(Any)
-        .allow_methods(Any)
-        .allow_headers(Any);
 
     let owner_controls = Router::new()
         .route("/_fly/groups/sync-all", post(fly_sync_all_groups))
@@ -110,41 +119,7 @@ pub fn build_router_with_options(
             "/_fly/buckets/{bucket}/settings",
             post(fly_update_bucket_settings),
         )
-        .route_layer(middleware::from_fn_with_state(
-            state.clone(),
-            require_web_owner,
-        ));
-
-    let viewer_controls = Router::new()
-        .route("/_fly/viewer", get(fly_viewer))
-        .route("/_fly/search", get(fly_search))
-        .route("/_fly/buckets", get(fly_list_buckets))
-        .route("/_fly/browse/{bucket}", get(fly_browse_bucket))
-        .route("/_fly/folders/{bucket}", post(fly_create_folder))
-        .route("/_fly/preview/{bucket}/{*key}", get(fly_preview_object))
-        .route(
-            "/_fly/objects/{bucket}/{*key}",
-            get(fly_get_object)
-                .put(fly_put_object)
-                .delete(fly_delete_object),
-        )
-        .route_layer(middleware::from_fn_with_state(
-            state.clone(),
-            require_web_viewer,
-        ));
-
-    Router::new()
-        .merge(owner_controls)
-        .merge(viewer_controls)
-        // Built-in Aero Hive 3D Web UI + Mobile PWA Manifest (installable on iPhone / Android!)
-        .route("/ui", get(serve_web_ui))
-        .route("/ui/", get(serve_web_ui))
-        .route("/ui/manifest.json", get(serve_pwa_manifest))
-        .route("/_fly/ui/auth/status", get(fly_ui_auth_status))
-        .route("/_fly/ui/auth/login", post(fly_ui_auth_login))
         // Organism Control, Device-Aware Weightage & Youth Migration API (JSON)
-        .route("/_fly/status", get(fly_status))
-        .route("/_fly/nodes", get(fly_nodes))
         .route("/_fly/nodes/join", post(fly_join_node))
         .route("/_fly/nodes/add-device", post(fly_add_typed_device))
         .route("/_fly/nodes/migrate-youth", post(fly_migrate_youth))
@@ -200,6 +175,51 @@ pub fn build_router_with_options(
         )
         .route("/_fly/v3/por/audit", post(fly_v3_por_audit))
         .route("/_fly/v3/lab/run", post(fly_v3_lab_run))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_web_owner,
+        ));
+
+    let viewer_controls = Router::new()
+        .route("/_fly/viewer", get(fly_viewer))
+        .route("/_fly/nodes", get(fly_nodes))
+        .route("/_fly/search", get(fly_search))
+        .route("/_fly/buckets", get(fly_list_buckets))
+        .route("/_fly/browse/{bucket}", get(fly_browse_bucket))
+        .route("/_fly/folders/{bucket}", post(fly_create_folder))
+        .route("/_fly/preview/{bucket}/{*key}", get(fly_preview_object))
+        .route(
+            "/_fly/objects/{bucket}/{*key}",
+            get(fly_get_object)
+                .put(fly_put_object)
+                .delete(fly_delete_object),
+        )
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_web_viewer,
+        ));
+
+    // Full AWS S3 REST XML API
+    let mut s3_api = Router::new()
+        .route("/", get(s3_list_buckets))
+        .route("/{bucket}", any(s3_bucket_dispatch))
+        .route("/{bucket}/", any(s3_bucket_dispatch))
+        .route("/{bucket}/{*key}", any(s3_object_dispatch));
+    if let Some(cors) = s3_cors_layer(cors_origins) {
+        s3_api = s3_api.layer(cors);
+    }
+
+    Router::new()
+        .merge(owner_controls)
+        .merge(viewer_controls)
+        // Built-in Aero Hive 3D Web UI + Mobile PWA Manifest (installable on iPhone / Android!)
+        .route("/ui", get(serve_web_ui))
+        .route("/ui/", get(serve_web_ui))
+        .route("/ui/manifest.json", get(serve_pwa_manifest))
+        .route("/_fly/ui/auth/status", get(fly_ui_auth_status))
+        .route("/_fly/ui/auth/login", post(fly_ui_auth_login))
+        // Public so container health checks can poll it. Node id, bind address and totals only: no file or folder names, keys.
+        .route("/_fly/status", get(fly_status))
         // Peer-to-Peer Swarm Mesh & BitTorrent Piece RPC
         .route("/_peer/ping", get(peer_ping))
         .route("/_peer/shard/{hash}", put(peer_put_shard).get(peer_get_shard))
@@ -210,14 +230,32 @@ pub fn build_router_with_options(
             "/_peer/torrent/piece/{hash}",
             get(peer_torrent_piece).put(peer_torrent_put_piece),
         )
-        // Full AWS S3 REST XML API
-        .route("/", get(s3_list_buckets))
-        .route("/{bucket}", any(s3_bucket_dispatch))
-        .route("/{bucket}/", any(s3_bucket_dispatch))
-        .route("/{bucket}/{*key}", any(s3_object_dispatch))
+        .merge(s3_api)
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024 * 1024))
-        .layer(cors)
         .with_state(state)
+}
+
+/// CORS policy for browser-based S3 clients, or `None` when no origin was allowed (the default).
+fn s3_cors_layer(origins: &[String]) -> Option<CorsLayer> {
+    let allow_origin = if origins.iter().any(|o| o == "*") {
+        AllowOrigin::any()
+    } else {
+        let parsed: Vec<HeaderValue> = origins
+            .iter()
+            .filter_map(|o| HeaderValue::from_str(o.trim_end_matches('/')).ok())
+            .collect();
+        if parsed.is_empty() {
+            return None;
+        }
+        AllowOrigin::list(parsed)
+    };
+    Some(
+        CorsLayer::new()
+            .allow_origin(allow_origin)
+            .allow_methods(Any)
+            .allow_headers(Any)
+            .expose_headers(Any),
+    )
 }
 
 fn is_local_web_request(state: &AppState, headers: &HeaderMap, extensions: &Extensions) -> bool {
@@ -1133,6 +1171,11 @@ fn build_object_headers(meta: &s3_fly_core::ObjectMetadata) -> HeaderMap {
     insert_header(&mut h, "x-amz-storage-class", &meta.storage_class);
     insert_header(&mut h, "x-fly-erasure-profile", &meta.erasure_profile.label());
     insert_header(&mut h, "x-fly-blake3-root", &meta.blake3_root);
+    insert_header(&mut h, "x-content-type-options", "nosniff");
+    if is_scriptable_content_type(&meta.content_type) {
+        // Objects share an origin with the Web UI, so an uploaded page could otherwise act as the owner.
+        insert_header(&mut h, "content-security-policy", "sandbox");
+    }
     if meta.encrypted {
         insert_header(&mut h, "x-amz-server-side-encryption", "AES256");
     }
@@ -1140,6 +1183,17 @@ fn build_object_headers(meta: &s3_fly_core::ObjectMetadata) -> HeaderMap {
         insert_header(&mut h, &format!("x-amz-meta-{k}"), v);
     }
     h
+}
+
+/// Content types a browser would render as a document that can run script.
+fn is_scriptable_content_type(content_type: &str) -> bool {
+    let mime = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    mime == "text/html" || mime == "text/xsl" || mime.ends_with("/xml") || mime.ends_with("+xml")
 }
 
 fn insert_header(map: &mut HeaderMap, name: &str, value: &str) {
@@ -2343,7 +2397,21 @@ async fn peer_torrent_put_piece(
 // =============================================================================
 
 async fn serve_web_ui() -> impl IntoResponse {
-    Html(web_ui::INDEX_HTML)
+    (
+        [
+            (
+                "content-security-policy",
+                "default-src 'self'; script-src 'self' 'unsafe-inline'; \
+                 style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; \
+                 media-src 'self' blob:; connect-src 'self'; object-src 'none'; \
+                 base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+            ),
+            ("x-content-type-options", "nosniff"),
+            // Guest links carry their pass in the query string; keep it out of Referer headers.
+            ("referrer-policy", "no-referrer"),
+        ],
+        Html(web_ui::INDEX_HTML),
+    )
 }
 
 async fn serve_pwa_manifest() -> impl IntoResponse {

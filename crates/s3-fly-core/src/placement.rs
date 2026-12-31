@@ -1,5 +1,5 @@
 use crate::types::NodeInfo;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 /// Highest Random Weight (HRW / Rendezvous) placement with failure-domain (zone) anti-affinity
 /// and bio-inspired pheromone health weighting.
@@ -228,6 +228,84 @@ pub fn select_availability_aware_nodes(
     chosen
 }
 
+/// Extra shard copies needed so that losing any one host still leaves `data_shards` distinct shards.
+///
+/// `holders[i]` lists the live hosts of shard `i`. With fewer hosts than shards, several shards share a
+/// host: RS(6,4) on two hosts puts 5 shards on each, so losing one would lose the file without copies.
+/// The result depends only on its inputs, so every host plans the same copies.
+pub fn plan_single_loss_copies(
+    holders: &[Vec<String>],
+    hosts: &[String],
+    data_shards: usize,
+) -> Vec<(usize, String)> {
+    let mut holders = holders.to_vec();
+    let mut hosts = hosts.to_vec();
+    hosts.sort();
+    hosts.dedup();
+    let mut copies = Vec::new();
+    for lost in &hosts {
+        let surviving = holders.iter().filter(|h| h.iter().any(|id| id != lost)).count();
+        let mut needed = data_shards.saturating_sub(surviving);
+        for shard in 0..holders.len() {
+            if needed == 0 {
+                break;
+            }
+            if holders[shard].is_empty() || holders[shard].iter().any(|id| id != lost) {
+                continue;
+            }
+            let Some(target) = hosts
+                .iter()
+                .filter(|id| *id != lost)
+                .min_by_key(|id| holders.iter().filter(|h| h.contains(id)).count())
+                .cloned()
+            else {
+                return copies;
+            };
+            holders[shard].push(target.clone());
+            copies.push((shard, target));
+            needed -= 1;
+        }
+    }
+    copies
+}
+
+/// How many hosts can be lost at once with the data still readable, given where shards really are.
+/// Never overstates; for unusual mixes of copies and shards it may understate.
+pub fn tolerated_host_losses(holders: &[Vec<String>], data_shards: usize) -> usize {
+    let mut copies: Vec<usize> = holders.iter().map(Vec::len).filter(|n| *n > 0).collect();
+    if data_shards == 0 || copies.len() < data_shards {
+        return 0;
+    }
+    let spare = copies.len() - data_shards;
+
+    // Enough shards have `n` copies, so losing `n - 1` hosts cannot remove any of them.
+    copies.sort_unstable_by(|a, b| b.cmp(a));
+    let by_copies = copies[data_shards - 1] - 1;
+
+    // A shard with `n` holders is lost only when all of them are, so each holder carries 1/n of it.
+    let mut load: HashMap<&str, (f64, usize)> = HashMap::new();
+    for shard in holders {
+        for id in shard {
+            let entry = load.entry(id.as_str()).or_default();
+            entry.0 += 1.0 / shard.len() as f64;
+            entry.1 += usize::from(shard.len() == 1);
+        }
+    }
+    let survives_any_one = load.len() > 1 && load.values().all(|(_, sole)| *sole <= spare);
+    let mut weights: Vec<f64> = load.values().map(|(weight, _)| *weight).collect();
+    weights.sort_by(|a, b| b.total_cmp(a));
+    let mut lost = 0.0;
+    let by_load = weights
+        .iter()
+        .take_while(|weight| {
+            lost += **weight;
+            (lost + 1e-9).floor() as usize <= spare
+        })
+        .count();
+
+    by_copies.max(by_load).max(usize::from(survives_any_one))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -330,5 +408,82 @@ mod tests {
         assert!(ids.contains(&"cloud-witness"));
         assert!(!ids.contains(&"iphone-16"), "ClientOnly phone must receive 0 shards");
         assert!(!ids.contains(&"full-nas"), "Quota-full host must receive 0 shards");
+    }
+
+    fn spread(shards: usize, hosts: usize) -> Vec<Vec<String>> {
+        (0..shards).map(|i| vec![format!("h{}", i % hosts)]).collect()
+    }
+
+    /// Ground truth: try every set of lost hosts.
+    fn brute_force_losses(holders: &[Vec<String>], data_shards: usize) -> usize {
+        let mut hosts: Vec<&String> = holders.iter().flatten().collect();
+        hosts.sort();
+        hosts.dedup();
+        let mut worst = hosts.len();
+        for mask in 0u32..(1 << hosts.len()) {
+            let lost: Vec<&String> =
+                hosts.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0).map(|(_, h)| *h).collect();
+            let left = holders.iter().filter(|h| h.iter().any(|id| !lost.contains(&id))).count();
+            if left < data_shards {
+                worst = worst.min(lost.len().saturating_sub(1));
+            }
+        }
+        worst
+    }
+
+    #[test]
+    fn copies_let_every_small_cluster_survive_losing_any_one_host() {
+        for hosts in 2..=12 {
+            for (k, m) in [(1, 0), (1, 1), (2, 1), (4, 2), (6, 4), (8, 4)] {
+                let ids: Vec<String> = (0..hosts).map(|i| format!("h{i}")).collect();
+                let mut holders = spread(k + m, hosts);
+                for (shard, id) in plan_single_loss_copies(&holders, &ids, k) {
+                    assert!(!holders[shard].contains(&id), "copy must go to a new host");
+                    holders[shard].push(id);
+                }
+                assert!(brute_force_losses(&holders, k) >= 1, "{hosts} hosts, RS({k},{m})");
+                assert!(tolerated_host_losses(&holders, k) >= 1, "{hosts} hosts, RS({k},{m})");
+                assert!(plan_single_loss_copies(&holders, &ids, k).is_empty(), "plan must settle");
+            }
+        }
+    }
+
+    #[test]
+    fn two_hosts_need_two_extra_copies_and_ten_need_none() {
+        let two = vec!["h0".to_string(), "h1".to_string()];
+        assert_eq!(tolerated_host_losses(&spread(10, 2), 6), 0);
+        assert_eq!(plan_single_loss_copies(&spread(10, 2), &two, 6).len(), 2);
+        let ten: Vec<String> = (0..10).map(|i| format!("h{i}")).collect();
+        assert!(plan_single_loss_copies(&spread(10, 10), &ten, 6).is_empty());
+        assert!(plan_single_loss_copies(&spread(10, 1), &["h0".to_string()], 6).is_empty());
+    }
+
+    #[test]
+    fn tolerated_losses_never_overstates_what_survives() {
+        assert_eq!(tolerated_host_losses(&spread(10, 4), 6), 1, "not two: 3 + 3 shards can go at once");
+        assert_eq!(tolerated_host_losses(&spread(10, 10), 6), 4);
+        let everywhere = vec![vec!["a".to_string(), "b".to_string(), "c".to_string()]; 10];
+        assert_eq!(tolerated_host_losses(&everywhere, 6), 2);
+
+        // Pseudo-random layouts, including unplaced shards and extra copies.
+        let mut seed = 7u32;
+        let mut next = |n: u32| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) % n
+        };
+        for _ in 0..3000 {
+            let hosts = 1 + next(6);
+            let k = 1 + next(6) as usize;
+            let holders: Vec<Vec<String>> = (0..k + next(5) as usize)
+                .map(|_| {
+                    let mut h: Vec<String> = (0..next(4)).map(|_| format!("h{}", next(hosts))).collect();
+                    h.sort();
+                    h.dedup();
+                    h
+                })
+                .collect();
+            let claimed = tolerated_host_losses(&holders, k);
+            assert!(claimed <= brute_force_losses(&holders, k), "k={k} {holders:?}");
+        }
     }
 }

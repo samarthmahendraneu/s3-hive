@@ -2588,3 +2588,424 @@ async fn s3_conditional_headers_ranges_multipart_and_presign_edge_cases() {
     let _ = std::fs::remove_dir_all(&dir);
     let _ = std::fs::remove_dir_all(&dir_auth);
 }
+
+/// Every `/_fly/*` route that changes the node or reads owner data. Add new control routes here.
+const OWNER_ONLY_ROUTES: &[(&str, &str, &str)] = &[
+    ("GET", "/_fly/vault", ""),
+    ("GET", "/_fly/groups", ""),
+    ("GET", "/_fly/witnesses", ""),
+    ("GET", "/_fly/sync-folders", ""),
+    ("GET", "/_fly/cortex", ""),
+    ("GET", "/_fly/immune", ""),
+    ("GET", "/_fly/v3/status", ""),
+    ("GET", "/_fly/v3/snapshots", ""),
+    ("POST", "/_fly/nodes/join", r#"{"id":"x"}"#),
+    ("POST", "/_fly/nodes/add-device", r#"{"device_class":"phone","model_name":"x","age_years":1}"#),
+    ("POST", "/_fly/nodes/migrate-youth", "{}"),
+    ("POST", "/_fly/nodes/quota", r#"{"quota_bytes":1}"#),
+    ("POST", "/_fly/nodes/telemetry", "{}"),
+    ("POST", "/_fly/nodes/bee-host-01/smart-wear", r#"{"wear_percent":99}"#),
+    ("POST", "/_fly/nodes/bee-host-01/kill", "{}"),
+    ("POST", "/_fly/nodes/bee-host-01/revive", "{}"),
+    ("POST", "/_fly/witnesses", "{}"),
+    ("POST", "/_fly/witnesses/x/remove", "{}"),
+    ("POST", "/_fly/sync-folders", r#"{"local_path":"/tmp/x","bucket":"b","scope":"common"}"#),
+    ("POST", "/_fly/sync-folders/x/run", "{}"),
+    ("POST", "/_fly/sync-folders/x/toggle", r#"{"enabled":false}"#),
+    ("POST", "/_fly/sync-folders/x/remove", "{}"),
+    ("POST", "/_fly/chaos/corrupt", "{}"),
+    ("POST", "/_fly/heal", "{}"),
+    ("POST", "/_fly/gc", "{}"),
+    ("POST", "/_fly/stripe-size", "{}"),
+    ("POST", "/_fly/gossip", "{}"),
+    ("POST", "/_fly/cache/clear", "{}"),
+    ("POST", "/_fly/cortex/evolve", "{}"),
+    ("POST", "/_fly/v3/optimizer/targets", "{}"),
+    ("POST", "/_fly/v3/snapshots", "{}"),
+    ("POST", "/_fly/v3/snapshots/x/restore", "{}"),
+    ("POST", "/_fly/v3/nodes/bee-host-01/role", r#"{"role":"anchor"}"#),
+    ("POST", "/_fly/v3/vault/threshold-split", r#"{"threshold":2,"total_shares":3}"#),
+    ("POST", "/_fly/v3/vault/threshold-recover", r#"{"shares":[]}"#),
+    ("POST", "/_fly/v3/por/audit", "{}"),
+    ("POST", "/_fly/v3/lab/run", "{}"),
+];
+
+#[tokio::test]
+async fn control_api_rejects_other_sites_remote_host_spoofing_and_guest_passes() {
+    use axum::{body::Body, extract::ConnectInfo, http::Request, Router};
+    use std::net::SocketAddr;
+    use tower::ServiceExt;
+
+    async fn status(
+        app: &Router,
+        (method, path, body): (&str, &str, &'static str),
+        peer: &str,
+        extra: &[(&str, &str)],
+    ) -> (u16, bool) {
+        let mut req = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("host", "127.0.0.1:9000")
+            .header("content-type", "application/json");
+        for (k, v) in extra {
+            req = req.header(*k, *v);
+        }
+        let mut req = req.body(Body::from(body)).unwrap();
+        req.extensions_mut()
+            .insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+        let resp = app.clone().oneshot(req).await.unwrap();
+        let has_cors = resp.headers().contains_key("access-control-allow-origin");
+        (resp.status().as_u16(), has_cors)
+    }
+
+    let dir = std::env::temp_dir().join(format!("s3-fly-ctl-{}", Uuid::new_v4()));
+    let hive = HiveOrganism::boot(
+        &dir,
+        "bee-ctl",
+        "0.0.0.0:9000".to_string(),
+        "az-alpha",
+        2,
+        "control-secret",
+        SigV4Credentials::default(),
+    )
+    .unwrap();
+    let web_auth = Arc::new(WebUiAuth::open(&dir));
+    web_auth.set_passcode(Some("lan-pass-1234"));
+    let app = build_router_with_options(Arc::clone(&hive), "http://x".into(), web_auth, true);
+
+    const LOCAL: &str = "127.0.0.1:50000";
+    const LAN: &str = "192.168.1.50:50000";
+    for route in OWNER_ONLY_ROUTES.iter().copied() {
+        assert_eq!(
+            status(&app, route, LOCAL, &[("origin", "https://other-site.example")]).await,
+            (401, false),
+            "another site reached {route:?}"
+        );
+        assert_eq!(
+            status(&app, route, LAN, &[]).await,
+            (401, false),
+            "a LAN caller spoofing Host reached {route:?}"
+        );
+        assert_eq!(
+            status(&app, route, LOCAL, &[("x-s3fly-pass", "any-pass")]).await,
+            (403, false),
+            "a guest pass reached {route:?}"
+        );
+    }
+
+    // The owner on this computer still gets in, and health checks still work from anywhere.
+    let sync = ("GET", "/_fly/sync-folders", "");
+    assert_eq!(status(&app, sync, LOCAL, &[]).await.0, 200);
+    assert_eq!(status(&app, ("GET", "/_fly/status", ""), LAN, &[]).await.0, 200);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn cors_is_opt_in_for_the_s3_api_and_never_covers_the_control_api() {
+    let (base, dir) = spawn_test_server(0, "bee-cors-off").await;
+    let client = Client::new();
+    let origin = "https://app.example";
+    let preflight = |url: String| {
+        client
+            .request(reqwest::Method::OPTIONS, url)
+            .header("origin", origin)
+            .header("access-control-request-method", "PUT")
+            .send()
+    };
+    let allow = |r: &reqwest::Response| r.headers().get("access-control-allow-origin").cloned();
+    assert_eq!(allow(&preflight(format!("{base}/photos/a.txt")).await.unwrap()), None);
+
+    let dir_on = std::env::temp_dir().join(format!("s3-fly-cors-{}", Uuid::new_v4()));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let hive = HiveOrganism::boot(
+        &dir_on,
+        "bee-cors-on",
+        addr.to_string(),
+        "az-alpha",
+        0,
+        "cors-secret",
+        SigV4Credentials::default(),
+    )
+    .unwrap();
+    let app = s3_fly_server::build_router_with_cors(
+        hive,
+        format!("http://{addr}"),
+        Arc::new(WebUiAuth::open(&dir_on)),
+        true,
+        &[origin.to_string()],
+    );
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let s3 = preflight(format!("http://{addr}/photos/a.txt")).await.unwrap();
+    assert_eq!(allow(&s3).unwrap(), origin);
+    let control = preflight(format!("http://{addr}/_fly/buckets")).await.unwrap();
+    assert_eq!(allow(&control), None);
+
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&dir_on);
+}
+
+#[tokio::test]
+async fn uploaded_web_pages_are_sandboxed_away_from_the_web_ui_origin() {
+    let (base, dir) = spawn_test_server(0, "bee-sandbox").await;
+    let client = Client::new();
+    assert_eq!(client.put(format!("{base}/docs")).send().await.unwrap().status(), 200);
+    for (key, mime, sandboxed) in [
+        ("page.html", "text/html; charset=utf-8", true),
+        ("logo.svg", "image/svg+xml", true),
+        ("notes.txt", "text/plain", false),
+        ("scan.pdf", "application/pdf", false),
+    ] {
+        client
+            .put(format!("{base}/docs/{key}"))
+            .header("content-type", mime)
+            .body("<script>1</script>")
+            .send()
+            .await
+            .unwrap();
+        for url in [format!("{base}/docs/{key}"), format!("{base}/_fly/objects/docs/{key}")] {
+            let r = client.get(&url).send().await.unwrap();
+            assert_eq!(r.status(), 200, "{url}");
+            assert_eq!(r.headers().get("x-content-type-options").unwrap(), "nosniff");
+            let csp = r.headers().get("content-security-policy");
+            assert_eq!(csp.is_some_and(|v| v == "sandbox"), sandboxed, "{url}");
+        }
+    }
+    let ui = client.get(format!("{base}/ui")).send().await.unwrap();
+    let csp = ui.headers().get("content-security-policy").unwrap().to_str().unwrap();
+    assert!(csp.contains("frame-ancestors 'none'") && csp.contains("connect-src 'self'"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// One real server on its own disk, reachable over HTTP. Abort `task` to simulate losing the computer.
+struct TestHost {
+    hive: Arc<HiveOrganism>,
+    url: String,
+    dir: std::path::PathBuf,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl TestHost {
+    async fn start(id: &str) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let dir = std::env::temp_dir().join(format!("s3-fly-host-{}", Uuid::new_v4()));
+        let creds = SigV4Credentials {
+            access_key: "host-key".into(),
+            secret_key: "host-secret".into(),
+            region: "us-east-1".into(),
+        };
+        let hive =
+            HiveOrganism::boot(&dir, id, url.clone(), id, 0, "host-cluster-secret", creds).unwrap();
+        let app = build_router(Arc::clone(&hive), url.clone());
+        let task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Self { hive, url, dir, task }
+    }
+
+    /// Join the way `--join` does: by address, under a made-up id.
+    fn join(&self, seed: &TestHost) {
+        self.hive.join_remote_peer("seed-peer", &seed.url, "az-seed");
+    }
+
+    async fn save(&self, key: &str, body: &[u8]) {
+        self.hive
+            .put_object(
+                "family",
+                key,
+                bytes::Bytes::copy_from_slice(body),
+                "application/octet-stream".into(),
+                Default::default(),
+                None,
+            )
+            .await
+            .unwrap();
+    }
+
+    async fn read(&self, key: &str) -> Option<bytes::Bytes> {
+        self.hive.get_object("family", key, None).await.ok().map(|(_, bytes)| bytes)
+    }
+
+    fn survives(&self) -> usize {
+        self.hive.organism_status().durability.max_simultaneous_losses
+    }
+
+    async fn lose(self) {
+        self.task.abort();
+        let _ = self.task.await;
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+async fn gossip(hosts: &[&TestHost]) {
+    for _ in 0..3 {
+        for host in hosts {
+            host.hive.gossip_tick().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn files_survive_losing_either_of_two_computers() {
+    let photo = vec![7u8; 300_000];
+    let video: Vec<u8> = (0..9_000_000u32).map(|i| (i / 7) as u8).collect(); // several stripes
+    for lose_first in [true, false] {
+        let (a, b) = (TestHost::start("mac").await, TestHost::start("nas").await);
+        b.join(&a);
+        gossip(&[&b, &a]).await;
+        a.hive.create_bucket("family").unwrap();
+        a.save("photo.jpg", &photo).await;
+        a.save("video.mp4", &video).await;
+        a.save("note.txt", b"hi").await;
+        gossip(&[&a, &b]).await;
+        assert_eq!((a.survives(), b.survives()), (1, 1));
+
+        let (lost, left) = if lose_first { (a, b) } else { (b, a) };
+        lost.lose().await;
+        assert!(left.read("photo.jpg").await.as_deref() == Some(photo.as_slice()), "photo.jpg lost");
+        assert!(left.read("video.mp4").await.as_deref() == Some(video.as_slice()), "video.mp4 lost");
+        assert!(left.read("note.txt").await.as_deref() == Some(b"hi".as_slice()), "note.txt lost");
+        gossip(&[&left]).await;
+        assert_eq!(left.survives(), 0, "one computer left must not claim to be a backup");
+        left.lose().await;
+    }
+}
+
+#[tokio::test]
+async fn files_saved_before_a_second_computer_joined_get_copied_to_it() {
+    let a = TestHost::start("mac").await;
+    a.hive.create_bucket("family").unwrap();
+    let photo = vec![9u8; 300_000];
+    a.save("old.jpg", &photo).await;
+
+    let b = TestHost::start("nas").await;
+    b.join(&a);
+    gossip(&[&b, &a]).await;
+    let status = a.hive.organism_status();
+    assert_eq!((status.alive_nodes, status.durability.max_simultaneous_losses), (2, 0));
+    assert_eq!(status.exposed_objects, 1, "must admit the old file is still only on one computer");
+
+    a.hive.heal_swarm().await.unwrap();
+    b.hive.heal_swarm().await.unwrap();
+    assert_eq!((a.survives(), b.survives()), (1, 1));
+    assert_eq!(a.hive.organism_status().exposed_objects, 0);
+
+    a.lose().await;
+    assert!(b.read("old.jpg").await.as_deref() == Some(photo.as_slice()), "old.jpg lost");
+    b.lose().await;
+}
+
+#[tokio::test]
+async fn four_computers_do_not_claim_to_survive_losing_two() {
+    let hosts = [
+        TestHost::start("h1").await,
+        TestHost::start("h2").await,
+        TestHost::start("h3").await,
+        TestHost::start("h4").await,
+    ];
+    for host in &hosts[1..] {
+        host.join(&hosts[0]);
+    }
+    let all: Vec<&TestHost> = hosts.iter().collect();
+    gossip(&all).await;
+    assert_eq!(hosts[0].survives(), 1, "before any file is saved");
+    hosts[0].hive.create_bucket("family").unwrap();
+    hosts[0].save("photo.jpg", &[5u8; 200_000]).await;
+    gossip(&all).await;
+    assert_eq!(hosts[0].hive.organism_status().alive_nodes, 4);
+    assert_eq!(hosts[0].survives(), 1);
+    for host in hosts {
+        host.lose().await;
+    }
+}
+
+#[tokio::test]
+async fn joining_by_address_counts_each_computer_once() {
+    let (a, b, c) =
+        (TestHost::start("h1").await, TestHost::start("h2").await, TestHost::start("h3").await);
+    b.join(&a);
+    c.join(&a);
+    a.hive.join_remote_peer("myself", &a.url, "az-seed"); // a peer list that includes this computer
+    gossip(&[&b, &c, &a]).await;
+    for host in [&a, &b, &c] {
+        let mut ids: Vec<String> = host.hive.list_nodes().into_iter().map(|n| n.id).collect();
+        ids.sort();
+        assert_eq!(ids, ["h1", "h2", "h3"]);
+    }
+    for host in [a, b, c] {
+        host.lose().await;
+    }
+}
+
+#[tokio::test]
+async fn new_data_folders_get_their_own_name_and_old_ones_keep_theirs() {
+    let root = std::env::temp_dir().join(format!("s3-fly-names-{}", Uuid::new_v4()));
+    let name = |folder: &str| s3_fly_server::cli::load_or_create_node_id(&root.join(folder)).unwrap();
+    let first = name("one");
+    assert_eq!(name("one"), first, "the name is kept across restarts");
+    assert_ne!(name("two"), first, "two computers must not share a name");
+    std::fs::create_dir_all(root.join("old/nodes/bee-queen-01")).unwrap();
+    assert_eq!(name("old"), "bee-queen-01", "existing files are stored under the old name");
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[tokio::test]
+async fn deleted_files_stay_deleted_and_private_files_are_listed_once_with_a_second_computer() {
+    let (a, b) = (TestHost::start("mac").await, TestHost::start("nas").await);
+    b.join(&a);
+    gossip(&[&b, &a]).await;
+    a.hive.create_bucket("family").unwrap();
+    a.save("shared.txt", b"for everyone").await;
+    a.hive
+        .put_object_scoped(
+            "family",
+            "diary.txt",
+            bytes::Bytes::from_static(b"secret"),
+            "text/plain".into(),
+            Default::default(),
+            None,
+            Some(s3_fly_core::StorageVisibility::PrivateVault),
+            None,
+        )
+        .await
+        .unwrap();
+    let keys = |host: &TestHost| -> Vec<String> {
+        let listed = host.hive.list_objects_v2("family", "", None, 100, None).unwrap();
+        listed.contents.into_iter().map(|o| o.key).collect()
+    };
+    gossip(&[&a, &b]).await;
+    assert_eq!(keys(&a), ["diary.txt", "shared.txt"], "the peer's opaque copy is not a second file");
+    let on_b = keys(&b);
+    assert!(on_b.len() == 2 && !on_b.contains(&"diary.txt".to_string()), "private names stay hidden: {on_b:?}");
+
+    a.hive.delete_object("family", "diary.txt", None, "owner").unwrap();
+    a.hive.delete_object("family", "shared.txt", None, "owner").unwrap();
+    gossip(&[&a, &b]).await;
+    assert_eq!((keys(&a), keys(&b)), (vec![], vec![]), "deleted files must not come back");
+    a.lose().await;
+    b.lose().await;
+}
+
+#[tokio::test]
+async fn simulated_devices_count_as_one_computer_once_a_real_one_joins() {
+    let (a, b) = (TestHost::start("mac").await, TestHost::start("nas").await);
+    for n in 1..=9 {
+        a.hive.add_virtual_host(&format!("simulated-{n}"), &format!("zone-{n}")).unwrap();
+    }
+    a.hive.create_bucket("family").unwrap();
+    let photo = vec![3u8; 300_000];
+    a.save("before.jpg", &photo).await;
+    b.join(&a);
+    gossip(&[&b, &a]).await;
+    assert_eq!(a.survives(), 0, "nine simulated devices are still one disk");
+
+    a.save("after.jpg", &photo).await;
+    a.hive.heal_swarm().await.unwrap();
+    gossip(&[&a, &b]).await;
+    b.hive.heal_swarm().await.unwrap();
+    assert_eq!(a.survives(), 1);
+    a.lose().await;
+    for key in ["before.jpg", "after.jpg"] {
+        assert!(b.read(key).await.as_deref() == Some(photo.as_slice()), "{key} lost");
+    }
+    b.lose().await;
+}

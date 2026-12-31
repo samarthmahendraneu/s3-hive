@@ -2,6 +2,12 @@ name: Build Native Android App (APK + Embedded Rust JNI)
 
 on:
   workflow_call:
+    inputs:
+      version:
+        description: Version to stamp on the packages (release tag without the v)
+        type: string
+        required: false
+        default: ''
   workflow_dispatch:
   push:
     branches: [ main ]
@@ -14,6 +20,27 @@ on:
       - 'crates/s3-fly-swarm/**'
       - 'android/**'
       - '.github/workflows/android-build.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/s3-fly-android/**'
+      - 'crates/s3-fly-core/**'
+      - 'crates/s3-fly-storage/**'
+      - 'crates/s3-fly-swarm/**'
+      - 'android/**'
+      - '.github/workflows/android-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  S3_HIVE_VERSION: ${{ inputs.version }}
 
 jobs:
   build-android-apk:
@@ -97,8 +124,8 @@ jobs:
         run: |
           gradle assembleRelease --stacktrace
           mkdir -p ../dist/android
-          cp app/build/outputs/apk/release/app-release.apk ../dist/android/S3Hive-Android-0.1.0.apk
-          ls -lh ../dist/android/S3Hive-Android-0.1.0.apk
+          cp app/build/outputs/apk/release/app-release.apk "../dist/android/S3Hive-Android-${S3_HIVE_VERSION:-0.1.0}.apk"
+          ls -lh ../dist/android/
 
       - name: Show built APK version code
         run: |
@@ -106,7 +133,7 @@ jobs:
           # release builds can be compared in the workflow log.
           for aapt in "${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}/build-tools"/*/aapt; do
             if [ -x "${aapt}" ]; then
-              "${aapt}" dump badging dist/android/S3Hive-Android-0.1.0.apk | grep '^package:' || true
+              "${aapt}" dump badging dist/android/*.apk | grep '^package:' || true
               break
             fi
           done
@@ -119,5 +146,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: S3HiveApp-Android-APK
-          path: dist/android/S3Hive-Android-0.1.0.apk
+          path: dist/android/*.apk
           retention-days: 30
