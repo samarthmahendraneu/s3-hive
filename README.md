@@ -66,7 +66,7 @@ s3-hive --bind 0.0.0.0:9000                                      # first compute
 s3-hive --bind 0.0.0.0:9000 --join http://<first-computer>:9000  # second computer
 ```
 
-Files are then stored so that either computer can be lost, including files saved before the second one joined. **Backup & Safety** in the web UI shows how many computers you can lose right now. Drives created in the web UI are shared groups: they are copied to each device that joins the group, so invite the second computer from **Sharing**. "This device only" files are never copied.
+Files are then stored so that either computer can be lost, including files saved before the second one joined. **Backup** in the web UI shows how many computers you can lose right now. Drives created in the web UI are shared groups: they are copied to each device that joins the group, so invite the second computer from **Sharing**. "This device only" files are never copied.
 
 ### Cargo (Rust CLI binary `s3-hive`)
 
@@ -422,7 +422,7 @@ Inspired by FoundationDB's deterministic simulation testing, `crates/s3-fly-sim`
 | **Static Reed–Solomon `RS(6,4)`** | `0.0000%` | `99.340%` | `5,804.8 GB` | `1.67x` | `12.8 ms` | `2,249 Wh` | `0` |
 | **S3-Hive v3 Adaptive (Hybrid + LRC + Lazy + Dedup)** | **`0.0000%`** | **`99.959%`** | **`391.4 GB`** | **`1.20x`** | **`9.9 ms`** | **`1,960 Wh`** | **`0`** |
 
-Run the seeded simulation with `cargo run --locked -p s3-fly-sim -- --seed 42`, or use the interactive **Lab & SLA** tab inside the Web UI and desktop app.
+Run the seeded simulation with `cargo run --locked -p s3-fly-sim -- --seed 42`, or use the interactive **Durability lab** page in the Web UI (turn on **Advanced tools** in Settings) or the **Lab & SLA** tab in the desktop app.
 
 #### Reproduce seed 42 as JSON
 

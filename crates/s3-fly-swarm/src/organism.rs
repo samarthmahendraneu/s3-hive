@@ -1,3 +1,4 @@
+use crate::browser::is_folder_marker;
 use crate::folder_sync::FolderSyncManager;
 use crate::groups::{
     GroupOverview, GroupRegistry, GroupTorrentInspection, TorrentHandshakeReq,
@@ -3351,7 +3352,7 @@ impl HiveOrganism {
         let mut worst: Option<usize> = None;
         let mut exposed = 0usize;
         for obj in self.metadata.all_live_objects() {
-            if obj.storage_scope == StorageVisibility::LocalOnly {
+            if obj.storage_scope == StorageVisibility::LocalOnly || is_folder_marker(&obj.key) {
                 continue;
             }
             // Peers send private files back under an opaque name; the same shards are one file.

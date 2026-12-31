@@ -138,3 +138,21 @@ All 3D artwork is rendered natively on Apple Metal at **60–120 FPS** via `gpui
    - `52px` spacious height, **3D Stacked-Card Icon** (`36x36`) on left, crisp filename (`14px`) + clean subtitle, aligned size column, soft translucent `Protected` / `10 shards` badge, and clean glass action buttons (`Download`, `Share`, `Verify` in Pro mode, `×`).
 5. **Settings & Mode Knob**:
    - Tactile sliding **Simple ↔ Pro / Tech** knob + strictly non-overflowing (`min_w_0`) 2-up mode comparison cards with warm gold highlight for Simple and electric indigo highlight for Pro/Tech, followed by clean grouped protection switches (Version History, Encryption, Ransomware Shield).
+
+---
+
+## 6. Web UI
+
+Sections 1 to 5 describe the desktop app. The web UI (`crates/s3-fly-server/src/web_ui.html`) follows its own, simpler rules.
+
+- **One app for everyone.** Files, Photos, Sharing, Backup and Settings. Engineering pages appear only after **Advanced tools** is switched on in Settings. Each job has one place.
+- **A filled honey cell means "a computer holds your files".** An outlined cell is a computer without them, and a dotted cell is offline or missing. Honey is used for nothing else, so it can be trusted at a glance.
+- **Blue is for actions.** One filled blue button per area. Red is only for deleting and failures.
+- **Lines and space before boxes.** Lists use hairlines. A tinted block marks one thing worth noticing on a page.
+- **Plain words.** Drive (group), section (bucket), guest link (Pollinator pass), piece (shard). Say what happened and what to do next. Never call a copy on the same computer a backup.
+- **Pictures look like pictures.** Thumbnails are made in the browser and kept in memory only, because the server cannot read private files.
+- **Type** is Figtree, served from the app (`src/fonts`, SIL Open Font License), so the page never contacts another site.
+- **Theme** follows the device until the person picks one. Text contrast is at least 4.5:1 in both themes.
+- **Phones** get the same five places in a bottom bar.
+
+`tests/web-ui` checks the main flows and runs an accessibility scan on every page in both themes.

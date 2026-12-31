@@ -216,6 +216,14 @@ pub fn build_router_with_cors(
         .route("/ui", get(serve_web_ui))
         .route("/ui/", get(serve_web_ui))
         .route("/ui/manifest.json", get(serve_pwa_manifest))
+        .route(
+            "/ui/figtree-latin.woff2",
+            get(|| async { serve_font(web_ui::FONT_LATIN) }),
+        )
+        .route(
+            "/ui/figtree-latin-ext.woff2",
+            get(|| async { serve_font(web_ui::FONT_LATIN_EXT) }),
+        )
         .route("/_fly/ui/auth/status", get(fly_ui_auth_status))
         .route("/_fly/ui/auth/login", post(fly_ui_auth_login))
         // Public so container health checks can poll it. Node id, bind address and totals only: no file or folder names, keys.
@@ -2414,17 +2422,27 @@ async fn serve_web_ui() -> impl IntoResponse {
     )
 }
 
+fn serve_font(bytes: &'static [u8]) -> impl IntoResponse {
+    (
+        [
+            ("content-type", "font/woff2"),
+            ("cache-control", "public, max-age=604800"),
+        ],
+        bytes,
+    )
+}
+
 async fn serve_pwa_manifest() -> impl IntoResponse {
-    let icon_svg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' rx='28' fill='%2309080f'/%3E%3Cpolygon points='64,16 106,40 106,88 64,112 22,88 22,40' fill='%233b2d5a' stroke='%23eab308' stroke-width='6'/%3E%3Cpolygon points='64,34 90,49 90,79 64,94 38,79 38,49' fill='%23eab308'/%3E%3C/svg%3E";
+    let icon_svg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect width='128' height='128' fill='%23161d33'/%3E%3Cpath d='M64 26l33 19v38L64 102 31 83V45z' fill='%23f2b84b'/%3E%3C/svg%3E";
     let manifest = serde_json::json!({
-        "name": "S3-Hive · Bio-Distributed Cloud",
+        "name": "S3-Hive",
         "short_name": "S3-Hive",
-        "description": "End-to-end encrypted family & friend cloud drive with 11-nines Reed-Solomon durability and device-aware replication.",
+        "description": "A private drive that lives on your own computers.",
         "start_url": "/ui",
         "scope": "/",
         "display": "standalone",
-        "background_color": "#09080f",
-        "theme_color": "#09080f",
+        "background_color": "#ffffff",
+        "theme_color": "#ffffff",
         "icons": [
             { "src": icon_svg, "sizes": "192x192", "type": "image/svg+xml", "purpose": "any maskable" },
             { "src": icon_svg, "sizes": "512x512", "type": "image/svg+xml", "purpose": "any maskable" }
