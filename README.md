@@ -33,6 +33,34 @@
 
 ## 1-Command Install
 
+### Verify a single downloaded installer
+
+`SHA256SUMS.txt` lists every artifact in the release. If you downloaded only one file, checking the whole manifest reports the other platforms' files as missing — verify just your file's line instead. Download `SHA256SUMS.txt` into the same folder as your installer, substitute your file's name for the example below, and run:
+
+**Linux**
+
+```bash
+grep 'S3-Hive-Setup-0.1.0-x64.exe$' SHA256SUMS.txt | sha256sum -c -
+# S3-Hive-Setup-0.1.0-x64.exe: OK
+```
+
+**macOS**
+
+```bash
+grep 'S3-Hive-Setup-0.1.0-x64.exe$' SHA256SUMS.txt | shasum -a 256 -c -
+```
+
+**Windows PowerShell**
+
+```powershell
+$expected = (Select-String -Path SHA256SUMS.txt -Pattern 'S3-Hive-Setup-0\.1\.0-x64\.exe$').Line.Split(' ')[0]
+$actual = (Get-FileHash .\S3-Hive-Setup-0.1.0-x64.exe -Algorithm SHA256).Hash.ToLower()
+$actual -eq $expected  # True means verified
+```
+
+If you downloaded all artifacts, the whole-directory check (`sha256sum -c SHA256SUMS.txt` on Linux) verifies every file in the manifest.
+
+## Try it locally
 Start a 10-host (`RS(6,4)`, 9 virtual peers) S3-Hive swarm locally in one command:
 
 ### Docker (GHCR, `linux/amd64` + `linux/arm64`)
