@@ -42,7 +42,7 @@ if (-not $IsccPath -and (Test-Path $InstalledIscc)) {
     $IsccPath = $InstalledIscc
 }
 if ($IsccPath) {
-    & $IsccPath (Join-Path $RootDir "desktop\windows\s3-hive.iss")
+    & $IsccPath "/DMyAppVersion=$Version" (Join-Path $RootDir "desktop\windows\s3-hive.iss")
     if ($LASTEXITCODE -ne 0) {
         throw "Inno Setup failed with exit code $LASTEXITCODE."
     }

@@ -1,0 +1,9 @@
+{
+  "name": "s3-hive-web-ui-tests",
+  "private": true,
+  "scripts": { "test": "playwright test" },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "axe-core": "^4.10.0"
+  }
+}

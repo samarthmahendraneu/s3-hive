@@ -191,6 +191,9 @@ impl WebUiAuth {
         host.eq_ignore_ascii_case("localhost") || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
     }
 
+    /// Secondary check only: it trusts the client-supplied `Host` header and passes when no passcode
+    /// is set. Every `/_fly/*` route must also sit behind the router's owner or viewer middleware,
+    /// which checks the real peer address and `Origin`.
     pub fn is_authorized(&self, headers: &HeaderMap) -> bool {
         if !self.is_enabled() {
             return true;

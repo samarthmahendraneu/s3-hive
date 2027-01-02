@@ -34,7 +34,7 @@ To verify a built APK's version code with the Android SDK build-tools `aapt`:
 
 ```bash
 aapt dump badging S3Hive-Android-0.1.0.apk | grep '^package:'
-# package: name='com.s3hive.app' versionCode='<code>' versionName='0.1.0' ...
+# package: name='com.s3hive.app' versionCode='<code>' versionName='<release>' ...
 ```
 
 The workflow also logs this line after building each APK.

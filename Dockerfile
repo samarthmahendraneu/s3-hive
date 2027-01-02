@@ -9,6 +9,10 @@ WORKDIR /app
 COPY Cargo.toml Cargo.lock ./
 COPY crates ./crates
 
+# Release builds pass the tag version; `s3-hive --version` reports it
+ARG S3_HIVE_VERSION=""
+ENV S3_HIVE_VERSION=${S3_HIVE_VERSION}
+
 # Build the headless distributed node binary in release mode with BuildKit caches
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/app/target \

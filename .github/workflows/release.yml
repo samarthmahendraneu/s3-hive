@@ -16,23 +16,49 @@ permissions:
   packages: write
 
 jobs:
+  version:
+    name: Read version from tag
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+    steps:
+      - id: read
+        env:
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Release tags look like v1.2.3, got '$TAG'." >&2
+            exit 1
+          fi
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
   desktop:
     name: Build Desktop Installers
+    needs: version
     uses: ./.github/workflows/desktop-build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
     secrets: inherit
 
   android:
     name: Build Signed Android APK
+    needs: version
     uses: ./.github/workflows/android-build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
     secrets: inherit
 
   ios:
     name: Build iOS IPA & XCFramework
+    needs: version
     uses: ./.github/workflows/ios-build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
     secrets: inherit
 
   docker-ghcr:
     name: Build & Push Multi-Arch GHCR Docker Image
+    needs: version
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -69,6 +95,7 @@ jobs:
         with:
           context: .
           platforms: linux/amd64,linux/arm64
+          build-args: S3_HIVE_VERSION=${{ needs.version.outputs.version }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
@@ -78,6 +105,9 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     runs-on: ubuntu-24.04
+    env:
+      # The README links to "latest", so a release missing a platform must not become latest.
+      COMPLETE: ${{ needs.desktop.result == 'success' && needs.android.result == 'success' && needs.ios.result == 'success' && needs.docker-ghcr.result == 'success' }}
     needs: [desktop, android, ios, docker-ghcr]
     if: ${{ always() && !cancelled() && (needs.desktop.result == 'success' || needs.android.result == 'success' || needs.ios.result == 'success' || needs.docker-ghcr.result == 'success') }}
 
@@ -160,16 +190,22 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [ "$COMPLETE" = true ]; then
+            flags=(--prerelease=false --latest)
+          else
+            flags=(--prerelease --latest=false)
+            echo "::warning::Some platforms failed to build; publishing ${TAG} as a pre-release."
+          fi
           if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
             gh release upload "$TAG" release-assets/* --repo "${{ github.repository }}" --clobber
-            gh release edit "$TAG" --repo "${{ github.repository }}" --title "S3-Hive $TAG" --notes-file release-notes.md --latest
+            gh release edit "$TAG" --repo "${{ github.repository }}" --title "S3-Hive $TAG" --notes-file release-notes.md "${flags[@]}"
           else
             gh release create "$TAG" release-assets/* \
               --repo "${{ github.repository }}" \
               --target "${{ github.sha }}" \
               --title "S3-Hive $TAG" \
               --notes-file release-notes.md \
-              --latest
+              "${flags[@]}"
           fi
 
       - name: Update Homebrew tap repository (when HOMEBREW_TAP_TOKEN is configured)
@@ -179,6 +215,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [ "$COMPLETE" != true ]; then
+            echo "Incomplete release; leaving the Homebrew tap on the previous version."
+            exit 0
+          fi
           if [ -z "${HOMEBREW_TAP_TOKEN:-}" ]; then
             echo "HOMEBREW_TAP_TOKEN secret not set; skipping Homebrew tap push."
             exit 0
