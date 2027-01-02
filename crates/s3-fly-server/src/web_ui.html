@@ -26,16 +26,20 @@
     --rim-medium: rgba(15, 23, 42, 0.14);
     --ink-1: #111318;
     --ink-2: #525866;
-    --ink-3: #808694;
+    --ink-3: #636a78;
+    --danger: #c21f2b;
+    --danger-h: #a01822;
     --blue: #0969da;
     --blue-h: #0550ae;
+    --blue-fill: #0969da;
+    --blue-fill-h: #0550ae;
     --blue-soft: rgba(9, 105, 218, 0.09);
-    --honey: #b45309;
-    --emerald: #1a7f37;
+    --honey: #994708;
+    --emerald: #12662b;
     --cyan: #0284c7;
     --violet: #6d28d9;
     --rose: #cf222e;
-    --amber: #b45309;
+    --amber: #994708;
     --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04);
     --shadow-control: 0 1px 1px rgba(15, 23, 42, 0.04);
     --shadow-float: 0 16px 40px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.06);
@@ -62,9 +66,11 @@
     --rim-medium: rgba(255, 255, 255, 0.14);
     --ink-1: #eef0f4;
     --ink-2: #9ba1b0;
-    --ink-3: #686e7d;
+    --ink-3: #8d94a3;
     --blue: #4493f8;
     --blue-h: #58a6ff;
+    --blue-fill: #1f6feb;
+    --blue-fill-h: #1a5fcb;
     --blue-soft: rgba(68, 147, 248, 0.14);
     --honey: #eab308;
     --emerald: #3fb950;
@@ -184,8 +190,8 @@
   }
   .btn:hover { background: var(--elevated); border-color: var(--rim-medium); }
   .btn:active { transform: translateY(0.5px); }
-  .btn-primary { background: var(--blue); border-color: transparent; color: #fff; font-weight: 600; box-shadow: none; }
-  .btn-primary:hover { background: var(--blue-h); color: #fff; border-color: transparent; }
+  .btn-primary { background: var(--blue-fill); border-color: transparent; color: #fff; font-weight: 600; box-shadow: none; }
+  .btn-primary:hover { background: var(--blue-fill-h); color: #fff; border-color: transparent; }
   .btn-gold { background: rgba(180,83,9,0.10); border-color: rgba(180,83,9,0.20); color: var(--honey); box-shadow: none; }
   .btn-gold:hover { background: rgba(180,83,9,0.16); }
   .btn-violet { background: rgba(109,40,217,0.10); border-color: rgba(109,40,217,0.20); color: var(--violet); box-shadow: none; }
@@ -213,11 +219,17 @@
     white-space: nowrap; flex-shrink: 0;
   }
   .chip-green { background: rgba(26,127,55,0.09); border-color: rgba(26,127,55,0.18); color: var(--emerald); }
-  .chip-blue { background: var(--blue-soft); border-color: rgba(9,105,218,0.18); color: var(--blue); }
+  .chip-blue { background: var(--blue-soft); border-color: rgba(9,105,218,0.18); color: var(--blue-h); }
   .chip-gold { background: rgba(180,83,9,0.09); border-color: rgba(180,83,9,0.18); color: var(--honey); }
   .chip-violet { background: rgba(109,40,217,0.09); border-color: rgba(109,40,217,0.18); color: var(--violet); }
   .chip-cyan { background: rgba(2,132,199,0.09); border-color: rgba(2,132,199,0.18); color: var(--cyan); }
   .chip-red { background: rgba(207,34,46,0.09); border-color: rgba(207,34,46,0.18); color: var(--rose); }
+
+  .search-trigger.phone-only { display: none; }
+  .btn-danger { background: var(--danger); border-color: transparent; color: #fff; font-weight: 600; box-shadow: none; }
+  .btn-danger:hover { background: var(--danger-h); border-color: transparent; }
+  .offline-banner { display: none; padding: 8px 18px; background: var(--danger); color: #fff; font-size: 12.5px; font-weight: 500; flex-shrink: 0; }
+  .offline-banner.active { display: block; }
 
   /* Pollinator Guest Banner */
   .pollinator-banner {
@@ -245,7 +257,7 @@
     border: 1px solid transparent; transition: background 0.1s, color 0.1s; cursor: pointer; margin-bottom: 1px;
   }
   .rail-item:hover { background: var(--glass-btn); color: var(--ink-1); }
-  .rail-item.active { background: var(--blue-soft); color: var(--blue); font-weight: 600; }
+  .rail-item.active { background: var(--blue-soft); color: var(--blue-h); font-weight: 600; }
   .rail-item-left { display: flex; align-items: center; gap: 8px; min-width: 0; flex: 1; }
   .rail-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
   .dot { width: 7px; height: 7px; border-radius: 99px; flex-shrink: 0; }
@@ -425,6 +437,7 @@
   .file-row.selected { background: var(--blue-soft); box-shadow: inset 2px 0 0 var(--blue); }
   .file-left { display: flex; align-items: center; gap: 11px; min-width: 0; flex: 1; }
   .file-name { font-size: 13px; font-weight: 500; color: var(--ink-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row-open { display: block; max-width: 100%; text-align: left; font-family: inherit; }
   .file-meta { font-size: 11px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
   .file-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; flex-wrap: wrap; }
 
@@ -557,6 +570,7 @@
     .ev-spotlight { display: none; }
     .mode-seg { display: none; }
     .ev-row-actions { opacity: 1; }
+    .search-trigger.phone-only { display: flex; }
   }
   @media (max-width: 760px) {
     .nav-pill { display: none; }
@@ -564,6 +578,9 @@
     .mobile-nav { display: flex; }
     .stage { padding: 14px 14px 26px; }
     #top-sync-btn { display: none; }
+    .ev-float-toast { bottom: calc(74px + env(safe-area-inset-bottom)); width: max-content; max-width: calc(100vw - 28px); }
+    .btn-icon { width: 40px; height: 40px; }
+    .ev-row, .file-row { padding: 6px 8px 6px 14px; }
     .ev-drop, .dropzone { flex-direction: column; align-items: stretch; gap: 10px; }
   }
 </style>
@@ -589,16 +606,16 @@
 
     <nav class="nav-pill" id="nav-pill" aria-label="Primary navigation"></nav>
 
-    <button type="button" class="ev-spotlight" id="ev-spotlight" style="display:none" onclick="openSearch()" title="Search (Cmd+K)" aria-label="Search files, photos, and folders">
+    <button type="button" class="ev-spotlight" id="ev-spotlight" style="display:none" onclick="openSearch()" title="Search (Cmd+K)">
       <span class="row-nowrap" style="gap:8px"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Search files, photos, and folders…</span>
-      <span class="kbd">⌘K</span>
+      <span class="kbd" aria-hidden="true">⌘K</span>
     </button>
 
     <div class="top-right">
-      <button type="button" class="search-trigger" id="top-search-btn" onclick="openSearch()" title="Search (Cmd+K)" aria-label="Search">
+      <button type="button" class="search-trigger" id="top-search-btn" onclick="openSearch()" title="Search (Cmd+K)">
         <svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         <span>Search</span>
-        <span class="kbd">⌘K</span>
+        <span class="kbd" aria-hidden="true">⌘K</span>
       </button>
       <button type="button" class="btn btn-sm" id="top-sync-btn" onclick="syncAllHivesNow()" title="Sync all Hives over Wi-Fi &amp; 5G+ P2P">Sync</button>
       <button type="button" class="chip chip-gold" id="viewer-pill" style="display:none" onclick="openIdentityModal()" title="Switch between Member &amp; Guest preview">Member</button>
@@ -622,6 +639,8 @@
     </div>
     <button class="btn btn-sm btn-gold" id="exit-pollinator-btn" onclick="exitPollinatorMode()">Exit Guest View</button>
   </div>
+
+  <div class="offline-banner" id="offline-banner" role="status">Can’t reach S3-Hive on this address. Trying again every few seconds.</div>
 
   <!-- Main Workspace -->
   <div class="body">
@@ -654,9 +673,9 @@
       <footer class="statusbar">
         <div class="row-nowrap" style="min-width:0;flex:1">
           <span class="dot" id="toast-dot" style="background:var(--emerald)"></span>
-          <span id="toast-msg" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">S3-Hive connected — E2E encrypted, device-aware &amp; self-healing</span>
+          <span id="toast-msg" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">Connected</span>
         </div>
-        <div id="status-right" style="color:var(--ink-3);white-space:nowrap">S3-Hive · 11+ Nines</div>
+        <div id="status-right" style="color:var(--ink-3);white-space:nowrap">S3-Hive</div>
       </footer>
     </div>
   </div>
@@ -824,13 +843,28 @@
   </div>
 </div>
 
+<!-- Confirm / prompt dialog used by ask() -->
+<div class="modal-backdrop" id="modal-ask" role="dialog" aria-modal="true" aria-labelledby="ask-title" aria-describedby="ask-text" onclick="if(event.target===this) closeModals()">
+  <form class="modal" style="max-width:420px" onsubmit="event.preventDefault();settleAsk(true)">
+    <div class="modal-body" style="gap:8px;padding:20px">
+      <strong id="ask-title" style="font-size:15px;overflow-wrap:anywhere"></strong>
+      <div id="ask-text" style="color:var(--ink-2);line-height:1.5"></div>
+      <div class="field" id="ask-field" style="margin-top:6px"><label for="ask-input" id="ask-label"></label><input class="input" id="ask-input" autocomplete="off" /></div>
+      <div class="row" style="justify-content:flex-end;margin-top:10px">
+        <button type="button" class="btn" onclick="settleAsk(false)">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="ask-ok"></button>
+      </div>
+    </div>
+  </form>
+</div>
+
 <!-- 6. Passcode Lock Modal -->
 <div class="modal-backdrop" id="modal-lock" role="dialog" aria-modal="true" aria-labelledby="modal-lock-title">
   <div class="modal" style="max-width:400px">
     <div class="modal-hdr"><strong id="modal-lock-title" style="font-size:14.5px">S3-Hive Locked</strong></div>
     <div class="modal-body">
       <p style="color:var(--ink-2);font-size:12px">Enter the LAN Web Passcode (or open a Pollinator Pass link) to access this hive.</p>
-      <input class="input" id="lock-passcode" type="password" placeholder="Enter passcode…" onkeydown="if(event.key==='Enter') submitUnlock()" />
+      <input class="input" id="lock-passcode" aria-label="Passcode" type="password" placeholder="Enter passcode…" onkeydown="if(event.key==='Enter') submitUnlock()" />
       <div id="lock-err" style="color:var(--rose);font-size:12px;display:none"></div>
       <button class="btn btn-primary" style="justify-content:center" onclick="submitUnlock()">Unlock Hive</button>
     </div>
@@ -912,7 +946,6 @@ function toggleTheme() {
   S.dark = !S.dark;
   localStorage.setItem('s3hive_theme', S.dark ? 'dark' : 'light');
   renderChrome();
-  toast(S.dark ? 'Switched to Dark appearance' : 'Switched to Light appearance');
 }
 
 function apiHeaders(extra = {}) {
@@ -921,10 +954,16 @@ function apiHeaders(extra = {}) {
   if (S.passId) h['X-S3Fly-Pass'] = S.passId;
   return h;
 }
+/* Server errors arrive as S3 XML. Show the sentence inside, not the markup. */
+function errorText(body, status) {
+  const msg = /<Message>([\s\S]*?)<\/Message>/.exec(body)?.[1];
+  if (msg) return new DOMParser().parseFromString(msg, 'text/html').documentElement.textContent;
+  return body && !body.trim().startsWith('<') ? body : `the server answered ${status}`;
+}
 async function apiGet(url) {
   const r = await fetch(url, { headers: apiHeaders() });
   if (r.status === 401) { showLockModal(); throw new Error('Locked'); }
-  if (!r.ok) throw new Error(await r.text());
+  if (!r.ok) throw new Error(errorText(await r.text(), r.status));
   return r.json();
 }
 async function apiPost(url, body = {}) {
@@ -934,7 +973,7 @@ async function apiPost(url, body = {}) {
     body: JSON.stringify(body),
   });
   if (r.status === 401) { showLockModal(); throw new Error('Locked'); }
-  if (!r.ok) throw new Error(await r.text());
+  if (!r.ok) throw new Error(errorText(await r.text(), r.status));
   return r.json();
 }
 
@@ -948,7 +987,7 @@ function toast(msg, err = false) {
     ft.textContent = msg;
     ft.className = 'ev-float-toast show' + (err ? ' err' : '');
     clearTimeout(floatToastTimer);
-    floatToastTimer = setTimeout(() => ft.classList.remove('show'), 2800);
+    floatToastTimer = setTimeout(() => ft.classList.remove('show'), err ? 6000 : 2800);
   }
 }
 
@@ -983,7 +1022,9 @@ function flyObjectUrl(bucket, key, downloadName = null) {
   const base = `/_fly/objects/${encodeURIComponent(bucket)}/${cleanKey}`;
   const params = new URLSearchParams();
   if (downloadName) {
-    params.set('response-content-disposition', `attachment; filename="${downloadName}"`);
+    const ascii = downloadName.replace(/[^\x20-\x7e]|["\\]/g, '_');
+    params.set('response-content-disposition',
+      `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(downloadName).replace(/'/g, '%27')}`);
   }
   if (S.passId) {
     params.set('pass', S.passId);
@@ -997,11 +1038,24 @@ function safeLanWebUrl(rawUrl) {
   if (!val || /\/\/(127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(val)) {
     const loc = (location.origin + '/ui').replace(/\/$/, '');
     if (/\/\/(127\.0\.0\.1|localhost|\[::1\])(?::|\/|$)/i.test(loc)) {
-      return 'http://<your-mac-lan-ip>:9000/ui';
+      return loc;
     }
     return loc;
   }
   return val.replace(/\/$/, '');
+}
+
+/* A node bound to loopback can't be reached from a phone, whatever link it prints. */
+function loopbackOnly() {
+  return /^(https?:\/\/)?(127\.|localhost|\[?::1)/i.test(S.status?.bind_addr || '');
+}
+function loopbackNoticeHtml() {
+  if (!loopbackOnly()) return '';
+  return `<div class="panel panel-pad" style="border-color:var(--amber)">
+    <strong>Links won’t open on other devices yet</strong>
+    <div class="page-sub">S3-Hive is only listening on this computer. To use it from a phone or share links, restart it on your network address with your own keys and a passcode:</div>
+    <div class="code-well" style="margin-top:8px">s3-hive --bind 0.0.0.0:9000 --access-key … --secret-key … --cluster-secret … --web-passcode …</div>
+  </div>`;
 }
 
 function humanizeName(slug) {
@@ -1028,6 +1082,9 @@ function fmtLastSeen(iso) {
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
+/* A value inside an inline handler: esc() alone is not enough there, because the browser turns
+   &#39; back into ' before running the script, so "Mom's.jpg" would end the string early. */
+function jsq(s) { return esc(JSON.stringify(String(s ?? ''))); }
 function badgeStyle(name) {
   const ext = (name.split('.').pop() || '').toLowerCase();
   if (['png','jpg','jpeg','gif','webp','svg','heic'].includes(ext)) return ['IMG','#e879f9','#8b5cf6'];
@@ -1065,11 +1122,51 @@ function isAgingDevice(dp) {
   return dp && ((dp.age_years ?? 0) >= 4.0 || (dp.smart_wear_percent != null && dp.smart_wear_percent >= 75) || deviceWeight(dp) < 0.60);
 }
 
-function showLockModal() { document.getElementById('modal-lock').classList.add('open'); }
+function showLockModal() {
+  const lock = document.getElementById('modal-lock');
+  if (lock.classList.contains('open')) return;
+  lock.classList.add('open');
+  document.getElementById('lock-passcode').focus();
+}
+let lastPageFocus = null; // where the keyboard returns to when a dialog closes
 function closeModals() {
-  for (const id of ['modal-search','modal-space','modal-group','modal-identity','modal-device']) {
+  const wasOpen = document.querySelector('.modal-backdrop.open:not(#modal-lock)');
+  for (const id of ['modal-search','modal-space','modal-group','modal-identity','modal-device','modal-ask']) {
     document.getElementById(id).classList.remove('open');
   }
+  resolveAsk(null);
+  if (wasOpen && lastPageFocus?.isConnected) lastPageFocus.focus();
+}
+
+/* In-page replacement for confirm() and prompt(). Resolves to null when cancelled, otherwise to
+   true, or to the trimmed text when a field was requested. */
+let askPending = null;
+function resolveAsk(value) {
+  const done = askPending;
+  askPending = null;
+  if (done) done(value);
+}
+function ask({ title, text = '', action, danger = false, field = null, value = '' }) {
+  resolveAsk(null);
+  const input = document.getElementById('ask-input');
+  document.getElementById('ask-title').textContent = title;
+  document.getElementById('ask-text').textContent = text;
+  document.getElementById('ask-field').style.display = field ? 'flex' : 'none';
+  document.getElementById('ask-label').textContent = field || '';
+  input.value = value;
+  const ok = document.getElementById('ask-ok');
+  ok.textContent = action;
+  ok.className = 'btn ' + (danger ? 'btn-danger' : 'btn-primary');
+  document.getElementById('modal-ask').classList.add('open');
+  if (field) { input.focus(); input.select(); } else ok.focus();
+  return new Promise(resolve => { askPending = resolve; });
+}
+function settleAsk(ok) {
+  const hasField = document.getElementById('ask-field').style.display !== 'none';
+  const value = document.getElementById('ask-input').value.trim();
+  if (ok && hasField && !value) return document.getElementById('ask-input').focus();
+  if (ok) resolveAsk(hasField ? value : true);
+  closeModals();
 }
 
 async function submitUnlock() {
@@ -1179,11 +1276,13 @@ async function refreshAll(isBackground = false) {
       S.browse = await apiGet(`/_fly/browse/${encodeURIComponent(S.bucket)}?prefix=${encodeURIComponent(S.prefix)}&scope=${encodeURIComponent(S.scope)}`);
     }
 
+    document.getElementById('offline-banner').classList.remove('active');
     renderChrome();
     // On 5-second background refresh, preserve the live 3D canvas DOM node seamlessly (ZERO FLICKER!)
     renderStage(isBackground);
   } catch (e) {
-    if (String(e).indexOf('Locked') === -1) toast('Refresh error: ' + e.message, true);
+    if (e instanceof TypeError) document.getElementById('offline-banner').classList.add('active');
+    else if (e.message !== 'Locked' && !isBackground) toast('Couldn’t refresh: ' + e.message, true);
   }
 }
 
@@ -1201,12 +1300,6 @@ function setMode(nextMode) {
   renderChrome();
   renderStage(false);
   const stEl = document.getElementById('stage'); if (stEl) stEl.scrollTop = 0;
-  const msg = nextMode === 'everyday'
-    ? 'Everyday view — clean, distraction-free personal cloud drive'
-    : nextMode === 'pro'
-      ? 'Pro view — full S3 engineering workbench unlocked'
-      : 'Standard view — family cloud with live 3D Hive & device telemetry';
-  toast(msg);
 }
 
 function toggleMode() {
@@ -1220,6 +1313,7 @@ function setTab(t) {
     return;
   }
   S.tab = t;
+  S.showWords = false;
   renderChrome();
   renderStage(false);
   const stEl = document.getElementById('stage'); if (stEl) stEl.scrollTop = 0;
@@ -1242,10 +1336,6 @@ async function setScope(nextScope) {
   }
   renderChrome();
   renderStage(false);
-  const label = isEveryday()
-    ? (nextScope === 'private_vault' ? 'Private Lockbox' : nextScope === 'local_only' ? 'This Computer Only' : 'Shared Drive')
-    : (nextScope === 'private_vault' ? 'Private (Only Me · Zero-Knowledge)' : nextScope === 'local_only' ? 'Local (This Mac Only)' : 'Common (Shared with Group & Pollinators)');
-  toast(`Opened ${label}`);
 }
 
 function handleTopCta() {
@@ -1282,12 +1372,12 @@ function renderChrome() {
   const topSearchEl = document.getElementById('top-search-btn');
   if (ev && !pol) {
     navEl.style.display = 'none';
-    spotEl.style.display = 'flex';
-    if (topSearchEl) topSearchEl.style.display = 'none';
+    spotEl.style.display = '';
+    if (topSearchEl) topSearchEl.classList.add('phone-only');
   } else {
-    navEl.style.display = 'flex';
+    navEl.style.display = '';
     spotEl.style.display = 'none';
-    if (topSearchEl) topSearchEl.style.display = 'flex';
+    if (topSearchEl) topSearchEl.classList.remove('phone-only');
     navEl.innerHTML = tabs.map(([id, lbl]) =>
       `<button type="button" class="nav-btn ${S.tab===id?'active':''}" ${S.tab===id?'aria-current="page"':''} onclick="setTab('${id}')">${lbl}</button>`
     ).join('');
@@ -1322,7 +1412,7 @@ function renderChrome() {
 
   // 3-Way Segmented Mode Control
   const ms = document.getElementById('mode-seg');
-  ms.style.display = pol ? 'none' : 'inline-flex';
+  ms.style.display = pol ? 'none' : '';
   const idBtn = document.getElementById('top-identity-btn');
   if (idBtn) idBtn.style.display = pol ? 'none' : '';
   const searchBtn = document.getElementById('top-search-btn');
@@ -1373,9 +1463,9 @@ function renderChrome() {
     document.getElementById('rail-everyday-list').innerHTML = laneRows.map(([tab, sc, lbl, ic, col, cnt]) => {
       const act = sc ? (S.tab === 'files' && S.scope === sc) : (S.tab === tab);
       const click = sc ? `S.tab='files';setScope('${sc}')` : `setTab('${tab}')`;
-      return `<div class="rail-item ${act?'active':''}" role="button" tabindex="0" ${act?'aria-current="page"':''} onclick="${click}" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();${click}}">
-        <div class="rail-item-left"><span style="color:${act?'var(--blue)':col};display:flex">${ico(ic)}</span><span class="rail-name">${lbl}</span></div>
-        ${cnt !== null ? `<span class="tnum" style="font-size:11px;color:${act?'var(--blue)':'var(--ink-3)'}">${cnt}</span>` : ''}
+      return `<div class="rail-item ${act?'active':''}" role="button" tabindex="0" ${act?'aria-current="page"':''} onclick="${click}">
+        <div class="rail-item-left"><span style="color:${act?'var(--blue-h)':col};display:flex">${ico(ic)}</span><span class="rail-name">${lbl}</span></div>
+        ${cnt !== null ? `<span class="tnum" style="font-size:11px;color:${act?'var(--blue-h)':'var(--ink-3)'}">${cnt}</span>` : ''}
       </div>`;
     }).join('');
   }
@@ -1395,11 +1485,11 @@ function renderChrome() {
     const devs = Object.keys(g.devices || {}).length;
     const used = fmtBytes(ov.storage?.total_local_bytes || 0);
     railHtml += `<div style="margin-bottom:8px">
-      <div class="rail-item ${isActiveHive?'active':''}" role="button" tabindex="0" style="padding:5px 8px;${isActiveHive?'background:var(--elevated);border-color:var(--rim-medium);color:var(--ink-1);':''}" onclick="selectHive('${esc(g.id)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectHive('${esc(g.id)}')}">
-        <div class="rail-item-left"><span class="dot" style="background:var(--honey)"></span><span class="rail-name" style="font-weight:600">${esc(g.name)}</span></div>
+      <div class="rail-item ${isActiveHive?'active':''}" style="padding:5px 8px;${isActiveHive?'background:var(--elevated);border-color:var(--rim-medium);color:var(--ink-1);':''}" onclick="selectHive(${jsq(g.id)})">
+        <div class="rail-item-left"><span class="dot" style="background:var(--honey)"></span><button type="button" class="rail-name row-open" style="font-weight:600">${esc(g.name)}</button></div>
         <div class="row" style="gap:4px">
           <span class="tnum" style="font-size:10.5px;color:var(--ink-3)">${devs}d · ${used}</span>
-          ${pol ? '' : `<button type="button" style="color:var(--blue);font-weight:700;font-size:12px;padding:0 4px" title="New Space in ${esc(g.name)}" aria-label="New Space in ${esc(g.name)}" onclick="event.stopPropagation();openCreateSpaceModal('${esc(g.id)}')">+</button>`}
+          ${pol ? '' : `<button type="button" style="color:var(--blue);font-weight:700;font-size:12px;padding:0 4px" title="New Space in ${esc(g.name)}" aria-label="New Space in ${esc(g.name)}" onclick="event.stopPropagation();openCreateSpaceModal(${jsq(g.id)})">+</button>`}
         </div>
       </div>`;
     for (const bname of (g.buckets || [])) {
@@ -1408,7 +1498,7 @@ function renderChrome() {
       const active = S.tab === 'files' && S.bucket === b.name;
       const dotCol = b.visibility === 'private_vault' ? 'var(--violet)' : (b.visibility === 'local_only' ? 'var(--cyan)' : 'var(--emerald)');
       const label = S.tech ? b.name : humanizeName(b.name);
-      railHtml += `<div class="rail-item ${active?'active':''}" role="button" tabindex="0" style="padding-left:20px" onclick="selectBucket('${esc(b.name)}','')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectBucket('${esc(b.name)}','')}">
+      railHtml += `<div class="rail-item ${active?'active':''}" role="button" tabindex="0" style="padding-left:20px" onclick="selectBucket(${jsq(b.name)},'')">
         <div class="rail-item-left">${ev ? '' : `<span class="dot dot-sq" style="background:${dotCol}"></span>`}<span class="rail-name">${esc(label)}</span></div>
         <span class="tnum" style="font-size:11px;color:var(--ink-3)">${b.object_count || 0}</span>
       </div>`;
@@ -1421,7 +1511,7 @@ function renderChrome() {
     for (const b of localOnly) {
       const active = S.tab === 'files' && S.bucket === b.name;
       const label = S.tech ? b.name : humanizeName(b.name);
-      railHtml += `<div class="rail-item ${active?'active':''}" role="button" tabindex="0" style="padding-left:14px" onclick="selectBucket('${esc(b.name)}','')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectBucket('${esc(b.name)}','')}">
+      railHtml += `<div class="rail-item ${active?'active':''}" role="button" tabindex="0" style="padding-left:14px" onclick="selectBucket(${jsq(b.name)},'')">
         <div class="rail-item-left"><span class="rail-name">${esc(label)}</span></div>
         <span class="tnum" style="font-size:11px;color:var(--ink-3)">${b.object_count || 0}</span>
       </div>`;
@@ -1434,29 +1524,30 @@ function renderChrome() {
     const st = S.status;
     const effNines = (st.durability.effective_durability_nines || st.durability.durability_nines).toFixed(1);
     if (ev) {
-      const offline = Math.max(0, (st.total_nodes || 0) - (st.alive_nodes || 0));
-      const ok = st.alive_nodes > 0 && offline === 0;
+      const prot = protection();
+      const ok = prot.safe;
       document.getElementById('rail-status-card').innerHTML = `
-        <div class="row-nowrap" role="button" tabindex="0" style="gap:10px;cursor:pointer" onclick="setTab('settings')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();setTab('settings')}">
+        <div class="row-nowrap" role="button" tabindex="0" style="gap:10px;cursor:pointer" onclick="setTab('settings')">
           <div style="width:26px;height:26px;border-radius:7px;flex-shrink:0;display:flex;align-items:center;justify-content:center;background:${ok ? 'rgba(26,127,55,0.12)' : 'rgba(180,83,9,0.12)'};color:${ok ? 'var(--emerald)' : 'var(--amber)'};font-weight:700;font-size:12px">${ok ? '✓' : '!'}</div>
           <div>
-            <div style="font-size:12px;font-weight:600;color:var(--ink-1)">${ok ? 'All Files Protected' : offline + ' Device Offline'}</div>
-            <div style="font-size:11px;color:var(--ink-3);margin-top:1px">${st.alive_nodes} device${st.alive_nodes===1?'':'s'} online</div>
+            <div style="font-size:12px;font-weight:600;color:var(--ink-1)">${protectionTitle(prot)}</div>
+            <div style="font-size:11px;color:var(--ink-3);margin-top:1px">${prot.survives > 0 || prot.online > 1 ? `${prot.online} of ${prot.real} devices online` : 'Add a device to back up'}</div>
           </div>
         </div>
       `;
-      document.getElementById('status-right').textContent = `Encrypted & backed up across ${st.alive_nodes} device${st.alive_nodes===1?'':'s'}`;
+      document.getElementById('status-right').textContent = protectionTitle(prot);
     } else {
+      const prot = protection();
       document.getElementById('rail-status-card').innerHTML = `
         <div class="row-between">
-          <div class="row-nowrap" style="gap:6px"><span class="dot" style="background:var(--emerald)"></span><strong class="tnum" style="font-size:11.5px">${st.alive_nodes}/${st.total_nodes} Devices Online</strong></div>
-          <span class="tnum" style="color:var(--emerald);font-weight:700;font-size:11px">${effNines}×9</span>
+          <div class="row-nowrap" style="gap:6px"><span class="dot" style="background:${prot.safe ? 'var(--emerald)' : 'var(--amber)'}"></span><strong class="tnum" style="font-size:11.5px">${prot.online}/${prot.real} device${prot.real === 1 ? '' : 's'} online</strong></div>
+          <span class="tnum" style="color:${prot.simulated ? 'var(--amber)' : 'var(--emerald)'};font-weight:600;font-size:11px">${prot.simulated ? `+${prot.simulated} simulated` : `${effNines}×9`}</span>
         </div>
         <div style="font-size:11px;color:var(--ink-3)">${st.durability.distinct_failure_domains || st.alive_nodes} zone(s) · ${S.witnesses.length ? S.witnesses.length + ' witness · ' : ''}${S.p2p?.iroh_online ? 'iroh P2P' : 'LAN'}</div>
       `;
       document.getElementById('status-right').textContent = S.tech
         ? `${effNines} Eff Nines · p99 ${st.latency.p99_ms.toFixed(2)}ms · ${st.total_youth_migrations} youth moves`
-        : `S3-Hive · ${effNines} Effective Nines · End-to-End Encrypted`;
+        : protectionTitle(prot);
     }
   }
 }
@@ -1516,54 +1607,134 @@ async function selectFile(key) {
 
 async function promptNewFolder() {
   if (isPollinator() && S.scope !== 'common') return toast('Pollinators can only create folders in Common', true);
-  const name = prompt('New folder name (inside ' + (S.prefix || S.bucket) + ' · ' + S.scope.replace('_',' ') + '):');
-  if (!name || !name.trim()) return;
-  const full = (S.prefix ? S.prefix : '') + name.trim();
-  await apiPost(`/_fly/folders/${encodeURIComponent(S.bucket)}`, { path: full, scope: S.scope });
-  toast(`Created folder '${full}/' in ${S.scope.replace('_',' ')}`);
+  const { bucket, prefix, scope } = S;
+  const name = await ask({ title: 'New folder', field: 'Folder name', action: 'Create folder' });
+  if (!name) return;
+  try {
+    await apiPost(`/_fly/folders/${encodeURIComponent(bucket)}`, { path: (prefix || '') + name, scope });
+    toast(`Created folder “${name}”`);
+  } catch (e) { toast('Couldn’t create the folder: ' + e.message, true); }
   await refreshAll(false);
 }
 
-async function uploadFileList(files) {
-  if (!files || !files.length || !S.bucket) return;
+const MAX_UPLOAD_BYTES = 2 * 1024 * 1024 * 1024; // the server's request limit
+const uploadQueue = [];
+let uploadActive = false;
+
+/* Accepts File objects or { file, path } pairs from a dropped folder. */
+async function uploadFileList(items) {
+  // Copy first: a file picker empties its live FileList as soon as its value is reset.
+  const picked = Array.from(items || [], it => (it instanceof File ? { file: it, path: it.name } : it));
+  if (!picked.length) return;
   if (isPollinator() && S.scope !== 'common') {
-    toast('Pollinator visitors can only upload into Common shared spaces!', true);
+    toast('Guest links can only add files to the shared drive', true);
     return;
   }
-  for (let i = 0; i < files.length; i++) {
-    const f = files[i];
-    const key = (S.prefix || '') + f.name;
-    S.uploadName = f.name; S.uploadPct = 0; renderStage(false);
+  if (!S.bucket && !await createFirstDrive()) return;
+  // Pin the destination now, so opening another folder or lane mid-upload can't redirect files.
+  const dest = { bucket: S.bucket, prefix: S.prefix || '', scope: S.scope };
+  uploadQueue.push(...picked.map(p => ({ ...p, ...dest })));
+  S.uploadTotal = (S.uploadTotal || 0) + picked.length;
+  if (uploadActive) { renderStage(false); return; }
+
+  uploadActive = true;
+  S.uploadIndex = 0;
+  const failed = [];
+  let locked = false;
+  while (uploadQueue.length) {
+    const job = uploadQueue.shift();
+    S.uploadIndex++; S.uploadName = job.path; S.uploadPct = 0;
+    renderStage(false);
     try {
-      await new Promise((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open('PUT', `/_fly/objects/${encodeURIComponent(S.bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`);
-        if (S.token) xhr.setRequestHeader('X-S3Fly-Token', S.token);
-        if (S.passId) xhr.setRequestHeader('X-S3Fly-Pass', S.passId);
-        // CRITICAL: Stamp exact active privacy lane so file ONLY lives in Common OR Private OR Local!
-        xhr.setRequestHeader('X-S3Fly-Scope', S.scope);
-        xhr.setRequestHeader('Content-Type', f.type || 'application/octet-stream');
-        xhr.upload.onprogress = e => {
-          if (e.lengthComputable) {
-            S.uploadPct = Math.round((e.loaded / e.total) * 100);
-            const bar = document.getElementById('upload-progress-fill');
-            const lbl = document.getElementById('upload-progress-pct');
-            if (bar) bar.style.width = S.uploadPct + '%';
-            if (lbl) lbl.textContent = S.uploadPct + '%';
-          }
-        };
-        xhr.onload = () => xhr.status < 300 ? resolve() : reject(new Error('HTTP ' + xhr.status + ': ' + xhr.responseText));
-        xhr.onerror = () => reject(new Error('Network error'));
-        xhr.send(f);
-      });
-      const laneName = S.scope === 'private_vault' ? 'Private Vault (Only You)' : S.scope === 'local_only' ? 'Local Only (This Mac)' : 'Common (Group Shared)';
-      toast(`Uploaded '${key}' to ${laneName} — E2E encrypted & RS-protected!`);
+      await putFile(job);
     } catch (e) {
-      toast('Upload failed: ' + e.message, true);
+      failed.push({ name: job.path, why: e.message });
+      if (e.locked) { locked = true; failed.push(...uploadQueue.splice(0).map(j => ({ name: j.path, why: e.message }))); }
     }
   }
-  S.uploadPct = null; S.uploadName = '';
+  const total = S.uploadTotal;
+  uploadActive = false;
+  S.uploadPct = null; S.uploadName = ''; S.uploadTotal = 0; S.uploadIndex = 0;
+  S.uploadFailures = failed;
+  if (!failed.length) toast(total === 1 ? 'Added 1 file' : `Added ${total} files`);
+  else toast(`${failed.length} of ${total} file${total === 1 ? '' : 's'} didn’t upload`, true);
+  if (locked) showLockModal();
   await refreshAll(false);
+}
+
+function putFile({ file, path, bucket, prefix, scope }) {
+  if (file.size > MAX_UPLOAD_BYTES) return Promise.reject(new Error('larger than the 2 GB limit'));
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    const key = prefix + path;
+    xhr.open('PUT', `/_fly/objects/${encodeURIComponent(bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`);
+    if (S.token) xhr.setRequestHeader('X-S3Fly-Token', S.token);
+    if (S.passId) xhr.setRequestHeader('X-S3Fly-Pass', S.passId);
+    // The privacy lane travels with each file, so it lands in exactly one of Shared, Private or Local.
+    xhr.setRequestHeader('X-S3Fly-Scope', scope);
+    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+    xhr.upload.onprogress = e => {
+      if (!e.lengthComputable) return;
+      S.uploadPct = Math.round((e.loaded / e.total) * 100);
+      const bar = document.getElementById('upload-progress-fill');
+      const lbl = document.getElementById('upload-progress-pct');
+      if (bar) bar.style.width = S.uploadPct + '%';
+      if (lbl) lbl.textContent = S.uploadPct + '%';
+    };
+    xhr.onload = () => {
+      if (xhr.status < 300) return resolve();
+      const err = new Error(xhr.status === 401 ? 'S3-Hive is locked' : errorText(xhr.responseText, xhr.status));
+      err.locked = xhr.status === 401;
+      reject(err);
+    };
+    xhr.onerror = () => reject(new Error('the connection dropped'));
+    xhr.send(file);
+  });
+}
+
+function uploadStatusHtml() {
+  if (S.uploadPct !== null) {
+    const many = S.uploadTotal > 1;
+    return `<div class="panel panel-pad" role="status" style="border-color:var(--blue)">
+      <div class="row-between" style="margin-bottom:8px;flex-wrap:nowrap">
+        <strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${many ? `Adding ${S.uploadIndex} of ${S.uploadTotal}: ` : 'Adding '}${esc(S.uploadName)}</strong>
+        <span id="upload-progress-pct" class="tnum" style="color:var(--blue);font-weight:700">${S.uploadPct}%</span>
+      </div>
+      <div class="meter"><div id="upload-progress-fill" class="meter-fill" style="width:${S.uploadPct}%;background:var(--blue)"></div></div>
+    </div>`;
+  }
+  const failed = S.uploadFailures || [];
+  if (!failed.length) return '';
+  return `<div class="panel panel-pad" role="alert" style="border-color:var(--rose)">
+    <div class="row-between"><strong style="color:var(--rose)">${failed.length} file${failed.length === 1 ? '' : 's'} didn’t upload</strong>
+      <button type="button" class="btn btn-sm" onclick="S.uploadFailures=[];renderStage(false)">Dismiss</button></div>
+    <ul style="margin:8px 0 0 18px;font-size:12px;color:var(--ink-2);line-height:1.6">
+      ${failed.slice(0, 8).map(f => `<li style="overflow-wrap:anywhere">${esc(f.name)}: ${esc(f.why)}</li>`).join('')}
+      ${failed.length > 8 ? `<li>and ${failed.length - 8} more</li>` : ''}
+    </ul>
+  </div>`;
+}
+
+/* Files from a drop, walking into folders. Plain files when the browser has no entry API. */
+async function droppedFiles(dt) {
+  const entries = Array.from(dt.items || [], i => i.webkitGetAsEntry?.()).filter(Boolean);
+  if (!entries.some(e => e.isDirectory)) return dt.files;
+  const out = [];
+  const walk = async (entry, base) => {
+    if (entry.isFile) {
+      const file = await new Promise((ok, no) => entry.file(ok, no));
+      if (file.name !== '.DS_Store') out.push({ file, path: base + file.name });
+      return;
+    }
+    const reader = entry.createReader();
+    for (;;) { // readEntries returns at most 100 at a time
+      const batch = await new Promise((ok, no) => reader.readEntries(ok, no));
+      if (!batch.length) break;
+      for (const child of batch) await walk(child, base + entry.name + '/');
+    }
+  };
+  for (const e of entries) await walk(e, '');
+  return out;
 }
 
 async function syncAllHivesNow() {
@@ -1585,7 +1756,10 @@ async function copyShareLink(bucket, key) {
     toast('Only Shared Drive (Common) files can be shared via link', true);
     return;
   }
-  const res = await apiGet(`/_fly/presign?bucket=${encodeURIComponent(bucket)}&key=${encodeURIComponent(key)}&expires=300`);
+  let res;
+  try {
+    res = await apiGet(`/_fly/presign?bucket=${encodeURIComponent(bucket)}&key=${encodeURIComponent(key)}&expires=300`);
+  } catch (e) { toast('Couldn’t create a link: ' + e.message, true); return; }
   S.shareLink = {
     key,
     download_url: res.download_url,
@@ -1593,9 +1767,7 @@ async function copyShareLink(bucket, key) {
     hive_name: res.hive_name || null,
     hive_invite_uri: res.hive_invite_uri || null,
   };
-  copyText(res.download_url, res.hive_name
-    ? `Copied 5-min Wi-Fi download link for '${key}' (Hive invite for '${res.hive_name}' also ready)`
-    : `Copied 5-min Wi-Fi download link for '${key}'`);
+  copyText(res.download_url, 'Copied a link that works for 5 minutes');
   renderStage(false);
 }
 
@@ -1612,12 +1784,25 @@ function formatPeerTransport(d) {
 
 async function deleteObject(bucket, key) {
   if (isPollinator()) return toast('Pollinator visitors cannot delete hive files', true);
-  if (!confirm(`Delete '${key}' from '${bucket}'?`)) return;
-  await fetch(`/_fly/objects/${encodeURIComponent(bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`, {
-    method: 'DELETE', headers: apiHeaders()
+  const name = key.split('/').pop();
+  const keepsVersions = S.buckets.find(b => b.name === bucket)?.versioning === 'Enabled';
+  const ok = await ask({
+    title: `Delete “${name}”?`,
+    text: keepsVersions
+      ? 'It disappears from every connected device. Earlier versions are kept.'
+      : 'It is deleted from every connected device. You can’t undo this.',
+    action: 'Delete', danger: true,
   });
-  if (S.selectedFile === key) { S.selectedFile = null; S.preview = null; }
-  toast(`Deleted '${key}'`);
+  if (!ok) return;
+  try {
+    const r = await fetch(`/_fly/objects/${encodeURIComponent(bucket)}/${key.split('/').map(encodeURIComponent).join('/')}`, {
+      method: 'DELETE', headers: apiHeaders()
+    });
+    if (r.status === 401) { showLockModal(); return; }
+    if (!r.ok) throw new Error(errorText(await r.text(), r.status));
+    if (S.selectedFile === key) { S.selectedFile = null; S.preview = null; }
+    toast(`Deleted “${name}”`);
+  } catch (e) { toast(`Couldn’t delete “${name}”: ${e.message}`, true); }
   await refreshAll(false);
 }
 
@@ -1692,10 +1877,68 @@ function evFileKindClass(name) {
   return [ext ? ext.toUpperCase().slice(0,3) : 'FILE', ''];
 }
 
+/* Nothing exists yet: say what to do first, and let a drop or Upload start the drive too. */
+function renderWelcome() {
+  if (isPollinator()) return `<div class="panel panel-pad">Nothing has been shared with you yet.</div>`;
+  return `
+    ${uploadStatusHtml()}
+    <div class="panel" id="dropzone" style="max-width:640px;margin-top:6vh;padding:32px;display:flex;flex-direction:column;gap:20px">
+      <div>
+        <h1 class="page-title" style="font-size:24px">Set up your drive</h1>
+        <div class="page-sub" style="font-size:13.5px;margin-top:6px">Your files are encrypted on this computer. Add another device later to keep a second copy.</div>
+      </div>
+      <form class="row" style="align-items:flex-end" onsubmit="event.preventDefault();createFirstDrive(document.getElementById('first-drive-name').value)">
+        <div class="field" style="flex:1;min-width:200px"><label for="first-drive-name">Drive name</label>
+          <input class="input" id="first-drive-name" value="My Drive" maxlength="48" /></div>
+        <button type="submit" class="btn btn-primary" style="height:34px">Create drive</button>
+      </form>
+      <div class="row" style="padding-top:16px;border-top:1px solid var(--rim-subtle);justify-content:space-between">
+        <span style="color:var(--ink-2)">Already using S3-Hive on another device?</span>
+        <button type="button" class="btn btn-sm" onclick="openCreateGroupModal('pass')">Join an existing drive</button>
+      </div>
+    </div>`;
+}
+
+async function createFirstDrive(name = 'My Drive') {
+  try {
+    const ov = await apiPost('/_fly/groups', { name: name.trim() || 'My Drive', passphrase: null });
+    S.bucket = ov.group.buckets[0];
+    S.prefix = '';
+    await refreshAll(false);
+    return true;
+  } catch (e) {
+    toast('Couldn’t create the drive: ' + e.message, true);
+    return false;
+  }
+}
+
+/* What would survive a broken disk. Simulated hosts share this computer's disk and phones store no
+   backup pieces, so neither counts as a copy. */
+function protection() {
+  const byId = new Map((S.nodes || []).map(n => [n.id, n]));
+  const simulated = [...byId.values()].filter(n => n.is_virtual).length;
+  const real = [...byId.values()].filter(n => !n.is_virtual);
+  for (const n of getTopologyNodes()) if (!byId.has(n.id)) real.push(n);
+  const online = real.filter(n => n.state === 'Alive');
+  const copies = online.filter(n => n.device_profile?.storage_eligible !== false).length;
+  const losses = S.status?.durability?.max_simultaneous_losses || 0;
+  const survives = simulated ? 0 : Math.max(0, Math.min(losses, copies - 1));
+  const offline = real.length - online.length;
+  return { simulated, devices: real, real: real.length, online: online.length, offline, survives, safe: survives > 0 && offline === 0 };
+}
+/* Durability figures assume separate machines, so they mean nothing for simulated ones. */
+function ninesLabel(value) {
+  return protection().simulated ? 'simulated devices' : `${(value || 0).toFixed(1)} nines`;
+}
+function protectionTitle(p) {
+  if (p.survives > 0) return p.offline ? `${p.offline} device${p.offline === 1 ? ' is' : 's are'} offline` : `Backed up on ${p.online} devices`;
+  return p.online > 1 ? 'Not backed up yet' : 'Only on this computer';
+}
+
 function renderEverydayFilesView() {
   const b = S.browse;
   const pol = isPollinator();
-  if (!b) return `<div class="panel panel-pad">Select or create a folder to get started.</div>`;
+  if (!b) return renderWelcome();
 
   const laneLabel = S.scope === 'private_vault' ? 'Private Lockbox'
     : S.scope === 'local_only' ? 'This Computer Only' : 'Shared Drive';
@@ -1703,36 +1946,29 @@ function renderEverydayFilesView() {
     ? 'Encrypted privately for you — nobody else can open or see these files.'
     : S.scope === 'local_only'
       ? 'Kept only on this computer and not synced to other devices.'
-      : 'Backed up automatically and shared with everyone in your family group.';
+      : 'Shared with everyone in your group.';
 
   const canUploadHere = !pol || (S.viewer?.can_upload_common && S.scope === 'common');
 
   const crumbsHtml = b.breadcrumbs.map((c, idx) => `
     ${idx > 0 ? '<span class="crumb-sep" aria-hidden="true">›</span>' : ''}
-    <button type="button" class="crumb ${idx===b.breadcrumbs.length-1?'current':''}" onclick="openFolder('${esc(c.prefix)}')">${esc(idx === 0 ? humanizeName(c.label) : c.label)}</button>
+    <button type="button" class="crumb ${idx===b.breadcrumbs.length-1?'current':''}" onclick="openFolder(${jsq(c.prefix)})">${esc(idx === 0 ? humanizeName(c.label) : c.label)}</button>
   `).join('');
 
   const spaceSelect = S.buckets.length > 1 ? `
-    <select class="select mobile-only" style="width:auto;font-size:12px" onchange="selectBucket(this.value,'')">
+    <select class="select mobile-only" aria-label="Open another folder" style="width:auto;font-size:12px" onchange="selectBucket(this.value,'')">
       ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===b.bucket?'selected':''}>${esc(humanizeName(bk.name))} (${bk.object_count})</option>`).join('')}
     </select>` : '';
 
-  const uploadBanner = S.uploadPct !== null ? `
-    <div class="panel panel-pad" style="border-color:rgba(91,124,250,0.45)">
-      <div class="row-between" style="margin-bottom:8px">
-        <strong>Saving &amp; backing up ${esc(S.uploadName)}…</strong>
-        <span id="upload-progress-pct" class="tnum" style="color:var(--blue);font-weight:700">${S.uploadPct}%</span>
-      </div>
-      <div class="meter"><div id="upload-progress-fill" class="meter-fill" style="width:${S.uploadPct}%;background:var(--blue)"></div></div>
-    </div>` : '';
+  const uploadBanner = uploadStatusHtml();
 
   const shareBanner = S.shareLink ? `
     <div class="panel panel-pad" style="border-color:rgba(0,113,227,0.35)">
       <div class="row-between" style="margin-bottom:6px;gap:8px;flex-wrap:wrap">
         <div class="row"><span class="chip chip-blue">${S.shareLink.hive_name ? 'Hive Share Ready' : 'Wi-Fi Link · 5 min'}</span><strong>${esc(S.shareLink.key)}</strong></div>
         <div class="row">
-          ${S.shareLink.hive_invite_uri ? `<button class="btn btn-primary btn-sm" onclick="copyText('${esc(S.shareLink.hive_invite_uri)}','Copied Hive invite link (works over 5G+ & Wi-Fi)')">${ico('link')} Copy Hive Invite</button>` : ''}
-          <button class="btn ${S.shareLink.hive_invite_uri ? '' : 'btn-primary'} btn-sm" onclick="copyText('${esc(S.shareLink.download_url)}','Copied 5-min Wi-Fi download link')">Copy Wi-Fi Link</button>
+          ${S.shareLink.hive_invite_uri ? `<button class="btn btn-primary btn-sm" onclick="copyText(${jsq(S.shareLink.hive_invite_uri)},'Copied Hive invite link (works over 5G+ & Wi-Fi)')">${ico('link')} Copy Hive Invite</button>` : ''}
+          <button class="btn ${S.shareLink.hive_invite_uri ? '' : 'btn-primary'} btn-sm" onclick="copyText(${jsq(S.shareLink.download_url)},'Copied 5-min Wi-Fi download link')">Copy Wi-Fi Link</button>
           <a class="btn btn-sm" href="${esc(S.shareLink.url)}" target="_blank">Open</a>
           <button class="btn btn-sm" onclick="S.shareLink=null;renderStage(false)">✕</button>
         </div>
@@ -1759,7 +1995,7 @@ function renderEverydayFilesView() {
     if (b.prefix) {
       const parent = b.prefix.replace(/\/$/,'').split('/').slice(0,-1).join('/');
       const parentPref = parent ? parent + '/' : '';
-      rowsHtml += `<div class="ev-row" onclick="openFolder('${esc(parentPref)}')">
+      rowsHtml += `<div class="ev-row" role="button" tabindex="0" onclick="openFolder(${jsq(parentPref)})">
         <div class="file-left">
           <div class="ev-icon-box">↑</div>
           <div class="file-name" style="color:var(--ink-2)">Back to parent folder</div>
@@ -1771,11 +2007,11 @@ function renderEverydayFilesView() {
       const [lbl, cls] = evFileKindClass(f.name);
       const sel = S.selectedFile === f.key;
       const dlUrl = flyObjectUrl(b.bucket, f.key, f.name);
-      rowsHtml += `<div class="ev-row ${sel?'selected':''}" role="button" tabindex="0" onclick="selectFile('${esc(f.key)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectFile('${esc(f.key)}')}">
+      rowsHtml += `<div class="ev-row ${sel?'selected':''}" onclick="selectFile(${jsq(f.key)})">
         <div class="file-left">
           <div class="ev-icon-box ${cls}">${esc(lbl)}</div>
           <div style="min-width:0">
-            <div class="file-name">${esc(f.name)}</div>
+            <button type="button" class="file-name row-open">${esc(f.name)}</button>
             <div class="file-meta">${new Date(f.created_at).toLocaleDateString()}</div>
           </div>
         </div>
@@ -1783,8 +2019,8 @@ function renderEverydayFilesView() {
         <div class="ev-col-hide tnum" style="font-size:12px;color:var(--ink-2)">${fmtBytes(f.size)}</div>
         <div class="ev-row-actions" onclick="event.stopPropagation()">
           <a class="btn-icon" href="${dlUrl}" download="${esc(f.name)}" title="Download" aria-label="Download ${esc(f.name)}">${ico('download')}</a>
-          ${(!pol && S.scope === 'common') ? `<button type="button" class="btn-icon" onclick="copyShareLink('${esc(b.bucket)}','${esc(f.key)}')" title="Copy temporary link" aria-label="Share ${esc(f.name)}">${ico('link')}</button>` : ''}
-          ${!pol ? `<button type="button" class="btn-icon btn-icon-danger" onclick="deleteObject('${esc(b.bucket)}','${esc(f.key)}')" title="Delete" aria-label="Delete ${esc(f.name)}">${ico('trash')}</button>` : ''}
+          ${(!pol && S.scope === 'common') ? `<button type="button" class="btn-icon" onclick="copyShareLink(${jsq(b.bucket)},${jsq(f.key)})" title="Copy temporary link" aria-label="Share ${esc(f.name)}">${ico('link')}</button>` : ''}
+          ${!pol ? `<button type="button" class="btn-icon btn-icon-danger" onclick="deleteObject(${jsq(b.bucket)},${jsq(f.key)})" title="Delete" aria-label="Delete ${esc(f.name)}">${ico('trash')}</button>` : ''}
         </div>
       </div>`;
     }
@@ -1812,7 +2048,7 @@ function renderEverydayFilesView() {
       </div>
       ${p ? `<div style="font-size:11.5px;color:var(--ink-3)">Added by ${esc(p.uploaded_by_name)} · ${fmtBytes(p.size)}</div>` : ''}
       ${!p ? `<div class="preview-box">Loading preview…</div>` :
-        p.kind === 'image' ? `<div class="preview-box"><img src="${p.image_data_url}" alt="${esc(fname)}" /></div>` :
+        p.kind === 'image' ? `<div class="preview-box"><img src="${esc(p.image_data_url)}" alt="${esc(fname)}" /></div>` :
         isVideo ? `<div class="preview-box"><video controls preload="metadata" style="width:100%;max-height:240px;border-radius:8px;background:#000" src="${streamUrl}"></video></div>` :
         isAudio ? `<div class="preview-box"><audio controls preload="metadata" style="width:100%" src="${streamUrl}"></audio></div>` :
         p.kind === 'text' ? `<div class="preview-box">${esc(p.text_preview)}${p.truncated ? '\n\n… (preview shortened)' : ''}</div>` :
@@ -1820,7 +2056,7 @@ function renderEverydayFilesView() {
       }
       <div class="row">
         <a class="btn btn-primary btn-sm" href="${dlUrl}" download="${esc(fname)}">${ico('download')} Download</a>
-        ${(!pol && S.scope === 'common') ? `<button class="btn btn-sm" onclick="copyShareLink('${esc(b.bucket)}','${esc(S.selectedFile)}')">${ico('link')} Share Link</button>` : ''}
+        ${(!pol && S.scope === 'common') ? `<button class="btn btn-sm" onclick="copyShareLink(${jsq(b.bucket)},${jsq(S.selectedFile)})">${ico('link')} Share Link</button>` : ''}
       </div>
     </div>`;
   }
@@ -1830,7 +2066,7 @@ function renderEverydayFilesView() {
       <div style="font-size:11px;font-weight:600;letter-spacing:0.04em;color:var(--ink-3)">FOLDERS</div>
       <div class="ev-folders-grid">
         ${b.folders.map(f => `
-          <div class="ev-folder-card" role="button" tabindex="0" onclick="openFolder('${esc(f.prefix)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();openFolder('${esc(f.prefix)}')}">
+          <div class="ev-folder-card" role="button" tabindex="0" onclick="openFolder(${jsq(f.prefix)})">
             <div class="ev-icon-box" style="background:var(--blue-soft);border-color:transparent;color:var(--blue)">${ico('folder')}</div>
             <div style="min-width:0;flex:1">
               <div class="file-name">${esc(f.name)}</div>
@@ -1857,18 +2093,18 @@ function renderEverydayFilesView() {
 
     ${!pol ? `
     <div class="row mobile-only" style="gap:6px">
-      <button type="button" class="btn btn-sm ${S.scope==='common'?'btn-primary':''}" onclick="setScope('common')">${ico('globe')} Shared (${b.common_count})</button>
-      <button type="button" class="btn btn-sm ${S.scope==='private_vault'?'btn-primary':''}" onclick="setScope('private_vault')">${ico('lock')} Private (${b.private_count})</button>
-      <button type="button" class="btn btn-sm ${S.scope==='local_only'?'btn-primary':''}" onclick="setScope('local_only')">${ico('laptop')} This Computer (${b.local_count})</button>
+      <button type="button" class="btn btn-sm ${S.scope==='common'?'btn-primary':''}" onclick="setScope('common')">${ico('globe')} Shared${b.common_count ? ` (${b.common_count})` : ''}</button>
+      <button type="button" class="btn btn-sm ${S.scope==='private_vault'?'btn-primary':''}" onclick="setScope('private_vault')">${ico('lock')} Private${b.private_count ? ` (${b.private_count})` : ''}</button>
+      <button type="button" class="btn btn-sm ${S.scope==='local_only'?'btn-primary':''}" onclick="setScope('local_only')">${ico('laptop')} This Computer${b.local_count ? ` (${b.local_count})` : ''}</button>
     </div>` : ''}
 
     ${canUploadHere ? `
-    <div class="ev-drop" id="dropzone" role="button" tabindex="0" onclick="document.getElementById('hidden-file-input').click()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();document.getElementById('hidden-file-input').click()}">
+    <div class="ev-drop" id="dropzone" role="button" tabindex="0" onclick="document.getElementById('hidden-file-input').click()">
       <div class="row-nowrap" style="gap:11px;min-width:0">
         <div class="ev-icon-box" style="background:var(--blue-soft);border-color:transparent;color:var(--blue)">${ico('upload')}</div>
         <div style="min-width:0">
           <div style="font-weight:600;font-size:13px">Drop files here to save to ${laneLabel}</div>
-          <div style="color:var(--ink-2);font-size:12px">Automatically encrypted and backed up across your devices.</div>
+          <div style="color:var(--ink-2);font-size:12px">${protection().survives > 0 ? 'Encrypted and backed up across your devices.' : 'Encrypted on this computer.'}</div>
         </div>
       </div>
       <span class="btn btn-sm">Browse Files</span>
@@ -1908,6 +2144,7 @@ function renderEverydaySharingView() {
       </div>
     </div>
 
+    ${loopbackNoticeHtml()}
     <div class="panel panel-pad" style="display:flex;flex-direction:column;gap:14px">
       <div class="row-between">
         <div>
@@ -1917,12 +2154,12 @@ function renderEverydaySharingView() {
         <span class="chip">${activeGuests.length} Active Guest${activeGuests.length===1?'':'s'}</span>
       </div>
       <div class="row">
-        <input class="input" id="pol-guest-name" style="flex:1;min-width:180px" placeholder="Guest's name (e.g. Mom, Alex)…" />
-        <select class="select" id="pol-can-upload" style="width:auto">
+        <input class="input" id="pol-guest-name" aria-label="Guest name" style="flex:1;min-width:180px" placeholder="Guest's name (e.g. Mom, Alex)…" />
+        <select class="select" id="pol-can-upload" aria-label="What the guest can do" style="width:auto">
           <option value="true">Can View &amp; Upload</option>
           <option value="false">View Only</option>
         </select>
-        <select class="select" id="pol-expires" style="width:auto">
+        <select class="select" id="pol-expires" aria-label="When the link expires" style="width:auto">
           <option value="24">Expires in 24 Hours</option>
           <option value="168" selected>Expires in 7 Days</option>
           <option value="0">Never Expires</option>
@@ -1942,9 +2179,9 @@ function renderEverydaySharingView() {
               <div style="font-size:11px;color:var(--ink-3);margin-top:3px;word-break:break-all">${esc(link)}</div>
             </div>
             <div class="row">
-              ${!pass.revoked ? `<button class="btn btn-sm" onclick="copyText('${esc(link)}','Guest link copied!')">Copy Link</button>` : ''}
-              ${!pass.revoked ? `<button class="btn btn-sm" onclick="enterPollinatorPass('${esc(pass.pass_id)}')">Preview</button>` : ''}
-              ${!pass.revoked ? `<button class="btn btn-sm btn-red" onclick="revokePollinator('${esc(pass.pass_id)}')">Remove</button>` : ''}
+              ${!pass.revoked ? `<button class="btn btn-sm" onclick="copyText(${jsq(link)},'Guest link copied!')">Copy Link</button>` : ''}
+              ${!pass.revoked ? `<button class="btn btn-sm" onclick="enterPollinatorPass(${jsq(pass.pass_id)})">Preview</button>` : ''}
+              ${!pass.revoked ? `<button class="btn btn-sm btn-red" onclick="revokePollinator(${jsq(pass.pass_id)})">Remove</button>` : ''}
             </div>
           </div>`;
         }).join('') : `<div style="font-size:12.5px;color:var(--ink-3);padding:4px 0">No guest links created yet.</div>`}
@@ -1969,9 +2206,9 @@ function renderEverydaySharingView() {
               <div style="font-size:11.5px;color:var(--ink-3);margin-top:3px">Shared folders: ${esc(g.buckets.join(', '))}</div>
             </div>
             <div class="row">
-              <button class="btn btn-sm" onclick="selectBucket('${esc(g.buckets[0]||S.bucket)}','')">Open Folder</button>
-              <button class="btn btn-sm" onclick="S.expandedGroupQrId=(S.expandedGroupQrId==='${esc(g.id)}'?null:'${esc(g.id)}');renderStage(false)">${qrOpen ? 'Hide QR' : 'Show QR'}</button>
-              <button class="btn btn-sm btn-primary" onclick="copyText('${esc(ov.magnet_uri)}','Invite link copied!')">${ico('link')} Copy Invite</button>
+              <button class="btn btn-sm" onclick="selectBucket(${jsq(g.buckets[0]||S.bucket)},'')">Open Folder</button>
+              <button class="btn btn-sm" onclick="S.expandedGroupQrId=(S.expandedGroupQrId===${jsq(g.id)}?null:${jsq(g.id)});renderStage(false)">${qrOpen ? 'Hide QR' : 'Show QR'}</button>
+              <button class="btn btn-sm btn-primary" onclick="copyText(${jsq(ov.magnet_uri)},'Invite link copied!')">${ico('link')} Copy Invite</button>
             </div>
           </div>
           ${qrOpen && ov.invite_qr_svg ? `<div style="padding:12px;border-radius:10px;background:var(--rail);border:1px solid var(--rim-subtle);display:flex;align-items:center;gap:16px;flex-wrap:wrap">
@@ -1991,15 +2228,26 @@ function renderEverydaySharingView() {
   `;
 }
 
+/* These words open every private file, so they stay covered until asked for. */
+function recoveryWordsHtml(words) {
+  if (!words.length) return '';
+  if (!S.showWords) return `<div class="row-between" style="padding:12px 14px;border-radius:10px;background:var(--well);border:1px solid var(--rim-subtle)">
+    <span style="color:var(--ink-2)">${words.length} recovery words, hidden. Anyone who sees them can open your private files.</span>
+    <button type="button" class="btn btn-sm" onclick="S.showWords=true;renderStage(false)">Show words</button>
+  </div>`;
+  return `<div class="ev-words-grid">
+      ${words.map((w, i) => `<div class="ev-word-pill"><span class="ev-word-num">${i+1}.</span><strong>${esc(w)}</strong></div>`).join('')}
+    </div>
+    <div class="row-between"><span style="font-size:12px;color:var(--ink-2)">Write these down and keep them offline. They are the only way back in if you lose this device.</span>
+      <button type="button" class="btn btn-sm" onclick="S.showWords=false;renderStage(false)">Hide words</button></div>`;
+}
+
 function renderEverydaySafetyView() {
-  const st = S.status;
   const v = S.vault || {};
-  const topoDevs = getTopologyNodes();
-  const alive = topoDevs.length ? topoDevs.filter(n => n.state === 'Alive').length : (st?.alive_nodes || 0);
-  const total = topoDevs.length || (st?.total_nodes || 0);
-  const offline = Math.max(0, total - alive);
-  const losses = st?.durability?.max_simultaneous_losses || 0;
-  const healthy = offline === 0 && alive > 1 && losses > 0;
+  const prot = protection();
+  const { online: alive, real: total, survives: losses, safe: healthy } = prot;
+  const exposed = S.status?.exposed_objects || 0;
+  const topoDevs = prot.devices;
   const words = String(v.recovery_phrase || '').trim().split(/[\s-]+/).filter(Boolean);
   const modeCards = [
     ['everyday', 'Everyday', 'Light, distraction-free personal drive built for everyday files and family sharing.'],
@@ -2019,15 +2267,18 @@ function renderEverydaySafetyView() {
         <div class="row-nowrap" style="gap:16px;min-width:0;flex:1">
           <div class="ev-shield ${healthy?'':'warn'}" style="width:46px;height:46px;border-radius:13px">${ico('shield','ico ico-lg')}</div>
           <div style="min-width:0;flex:1">
-            <div style="font-size:17px;font-weight:700">${(alive <= 1 || losses === 0) ? 'Single Device (Connect a 2nd Device for Redundancy)' : healthy ? 'Your files are safely backed up' : 'Some devices are offline: files remain safe'}</div>
+            <div style="font-size:17px;font-weight:700">${protectionTitle(prot)}</div>
             <div style="font-size:12.5px;color:var(--ink-2);margin-top:3px;line-height:1.45">
-              ${(alive <= 1 || losses === 0)
-                ? 'Encrypted on 1 device. Connect another Mac, phone, or Cloud Witness so files survive hardware failure.'
-                : `End-to-end encrypted across ${alive} of ${total} connected devices. Even if ${losses} device${losses===1?'':'s'} stop working at once, nothing is lost.`}
+              ${losses > 0
+                ? `Encrypted across ${alive} of ${total} devices. Any ${losses === 1 ? 'one of them' : losses + ' of them'} can fail without losing files.`
+                : alive > 1 && exposed
+                  ? `${exposed} ${exposed === 1 ? 'file is' : 'files are'} still on one computer only, and would be lost with it. A drive is copied to every device that joins it. <a href="#" onclick="setTab('groups');return false">Invite your other computer</a>`
+                  : `If this computer’s disk fails, your files are gone. Connect another computer or a cloud bucket to keep a second copy.`}
+              ${prot.simulated ? `The ${prot.simulated} simulated devices S3-Hive started with run on this computer, so they don’t count as a backup.` : ''}
             </div>
           </div>
         </div>
-        <button class="btn btn-sm" onclick="triggerHeal()">${ico('refresh')} Verify Backups</button>
+        <button class="btn btn-sm" onclick="triggerHeal()">${ico('refresh')} Check files</button>
       </div>
       <div class="ev-stat-strip">
         <div>
@@ -2036,7 +2287,7 @@ function renderEverydaySafetyView() {
         </div>
         <div>
           <div style="font-size:11.5px;color:var(--ink-3)">Device Failure Protection</div>
-          <div style="font-size:16px;font-weight:700;margin-top:2px">Survives ${losses} Lost Device${losses===1?'':'s'}</div>
+          <div style="font-size:16px;font-weight:700;margin-top:2px">${losses ? `Survives ${losses} lost device${losses===1?'':'s'}` : 'None yet'}</div>
         </div>
         <div>
           <div style="font-size:11.5px;color:var(--ink-3)">Privacy Encryption</div>
@@ -2059,7 +2310,7 @@ function renderEverydaySafetyView() {
           const dp = n.device_profile || {};
           const aging = isAgingDevice(dp);
           const clientOnly = dp.storage_eligible === false;
-          const statusLbl = !up ? 'Offline' : clientOnly ? 'Online · Viewing Only' : aging ? 'Online · Older Device' : 'Online · Backed Up';
+          const statusLbl = !up ? 'Offline' : clientOnly ? 'Online · Viewing Only' : aging ? 'Online · Older Device' : 'Online';
           const statusCls = !up ? 'chip-red' : clientOnly ? '' : aging ? 'chip-gold' : 'chip-green';
           const subLbl = !up
             ? 'Last seen ' + fmtLastSeen(n.last_heartbeat || n.last_seen)
@@ -2087,11 +2338,11 @@ function renderEverydaySafetyView() {
         <span class="chip">${S.syncFolders.length} Folder${S.syncFolders.length===1?'':'s'}</span>
       </div>
       <div class="row">
-        <input class="input" id="sf-path" style="flex:2;min-width:190px" placeholder="/Users/you/Documents/FamilyPhotos" />
-        <select class="select" id="sf-bucket" style="width:auto">
+        <input class="input" id="sf-path" aria-label="Folder on this computer" style="flex:2;min-width:190px" placeholder="/Users/you/Documents/FamilyPhotos" />
+        <select class="select" id="sf-bucket" aria-label="Folder in your drive" style="width:auto">
           ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===S.bucket?'selected':''}>${esc(humanizeName(bk.name))}</option>`).join('') || '<option value="my-hive">My Hive</option>'}
         </select>
-        <select class="select" id="sf-scope" style="width:auto">
+        <select class="select" id="sf-scope" aria-label="Who can see it" style="width:auto">
           <option value="common">Shared Drive</option>
           <option value="private_vault">Private Lockbox</option>
           <option value="local_only">This Computer</option>
@@ -2106,9 +2357,9 @@ function renderEverydaySafetyView() {
             <div style="font-size:11px;color:var(--ink-3);margin-top:2px">${r.enabled ? 'Syncing automatically' : 'Paused'}${r.last_synced_at ? ' · Last checked ' + new Date(r.last_synced_at).toLocaleTimeString() : ''}</div>
           </div>
           <div class="row">
-            <button class="btn btn-sm" onclick="runSyncFolderNow('${esc(r.id)}')">Sync Now</button>
-            <button class="btn btn-sm" onclick="toggleSyncFolder('${esc(r.id)}',${!r.enabled})">${r.enabled ? 'Pause' : 'Resume'}</button>
-            <button class="btn btn-sm btn-red" onclick="removeSyncFolder('${esc(r.id)}')">Stop</button>
+            <button class="btn btn-sm" onclick="runSyncFolderNow(${jsq(r.id)})">Sync Now</button>
+            <button class="btn btn-sm" onclick="toggleSyncFolder(${jsq(r.id)},${!r.enabled})">${r.enabled ? 'Pause' : 'Resume'}</button>
+            <button class="btn btn-sm btn-red" onclick="removeSyncFolder(${jsq(r.id)})">Stop</button>
           </div>
         </div>`).join('') : `<div style="font-size:12px;color:var(--ink-3)">No local folders added yet.</div>`}
     </div>
@@ -2121,8 +2372,8 @@ function renderEverydaySafetyView() {
         </div>
         <div class="row">
           <button class="btn btn-primary btn-sm" onclick="S.showIdQr=!S.showIdQr;renderStage(false)">${S.showIdQr ? 'Hide QR Code' : 'Show Pairing QR'}</button>
-          <button class="btn btn-sm" onclick="copyText('${esc(v.identity_uri||'')}','Pairing link copied')">Copy Link</button>
-          <button class="btn btn-sm" onclick="copyText('${esc(v.recovery_phrase||'')}','16 recovery words copied')">Copy 16 Words</button>
+          <button class="btn btn-sm" onclick="copyText(${jsq(v.identity_uri||'')},'Pairing link copied')">Copy Link</button>
+          <button class="btn btn-sm" onclick="copyText(${jsq(v.recovery_phrase||'')},'16 recovery words copied')">Copy 16 Words</button>
         </div>
       </div>
       ${S.showIdQr && v.qr_svg ? `<div style="padding:14px;border-radius:12px;background:var(--rail);border:1px solid var(--rim-subtle);display:flex;align-items:center;gap:18px;flex-wrap:wrap">
@@ -2133,11 +2384,9 @@ function renderEverydaySafetyView() {
           <div style="font-size:11.5px;color:var(--honey)">Keep this QR private: only scan it with devices you personally own.</div>
         </div>
       </div>` : ''}
-      <div class="ev-words-grid">
-        ${words.map((w, i) => `<div class="ev-word-pill"><span class="ev-word-num">${i+1}.</span><strong>${esc(w)}</strong></div>`).join('')}
-      </div>
+      ${recoveryWordsHtml(words)}
       <div class="row">
-        <input class="input" id="recover-phrase-input" placeholder="Linking this computer? Paste s3fly://identity?... or your 16 recovery words..." style="flex:1" />
+        <input class="input" id="recover-phrase-input" aria-label="Pairing link or 16 recovery words" placeholder="Linking this computer? Paste s3fly://identity?... or your 16 recovery words..." style="flex:1" />
         <button class="btn btn-primary" onclick="submitRecoverVault()">Link Device</button>
       </div>
     </div>
@@ -2150,7 +2399,7 @@ function renderEverydaySafetyView() {
         </div>
       </div>
       <div class="row">
-        <input class="input" id="bee-name-input" value="${esc(S.viewer?.display_name || '')}" placeholder="Your name…" style="flex:1" />
+        <input class="input" id="bee-name-input" aria-label="Your name" value="${esc(S.viewer?.display_name || '')}" placeholder="Your name…" style="flex:1" />
         <button class="btn btn-primary" onclick="submitBeeName()">Save Name</button>
       </div>
     </div>
@@ -2176,17 +2425,17 @@ function wireDropzone() {
   if (!dz) return;
   dz.ondragover = e => { e.preventDefault(); dz.classList.add('dragover'); };
   dz.ondragleave = () => dz.classList.remove('dragover');
-  dz.ondrop = e => { e.preventDefault(); dz.classList.remove('dragover'); uploadFileList(e.dataTransfer.files); };
+  dz.ondrop = e => { e.preventDefault(); dz.classList.remove('dragover'); droppedFiles(e.dataTransfer).then(uploadFileList, err => toast('Couldn’t read the dropped folder: ' + err.message, true)); };
 }
 
 function renderFilesView() {
   const b = S.browse;
   const pol = isPollinator();
-  if (!b) return `<div class="panel panel-pad">Select or create a storage space to begin.</div>`;
+  if (!b) return renderWelcome();
 
   // Mobile space selector (visible when sidebar is collapsed)
   const spaceSelect = S.buckets.length > 1 ? `
-    <select class="select mobile-only" style="width:auto;font-size:12px" onchange="selectBucket(this.value,'')">
+    <select class="select mobile-only" aria-label="Open another folder" style="width:auto;font-size:12px" onchange="selectBucket(this.value,'')">
       ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===b.bucket?'selected':''}>${esc(humanizeName(bk.name))} (${bk.object_count})</option>`).join('')}
     </select>` : '';
 
@@ -2214,11 +2463,11 @@ function renderFilesView() {
         <span class="tree-title" style="padding:0">FOLDERS</span>
         ${(!pol || S.scope==='common') ? `<button style="color:var(--blue);font-size:11px;font-weight:600" onclick="promptNewFolder()">+ Folder</button>` : ''}
       </div>
-      <div class="tree-node ${S.prefix===''?'active':''}" onclick="openFolder('')">${ico('folder')} ${esc(S.tech ? b.bucket : humanizeName(b.bucket))} (root)</div>
+      <div class="tree-node ${S.prefix===''?'active':''}" role="button" tabindex="0" onclick="openFolder('')">${ico('folder')} ${esc(S.tech ? b.bucket : humanizeName(b.bucket))} (root)</div>
       ${b.all_folder_paths.map(p => {
         const depth = p.split('/').filter(Boolean).length - 1;
         const name = p.replace(/\/$/,'').split('/').pop();
-        return `<div class="tree-node ${S.prefix===p?'active':''}" style="padding-left:${10 + depth*14}px" onclick="openFolder('${esc(p)}')">${ico('folder')} ${esc(name)}</div>`;
+        return `<div class="tree-node ${S.prefix===p?'active':''}" role="button" tabindex="0" style="padding-left:${10 + depth*14}px" onclick="openFolder(${jsq(p)})">${ico('folder')} ${esc(name)}</div>`;
       }).join('')}
       ${b.all_folder_paths.length === 0 ? `<div style="padding:8px 6px;font-size:11px;color:var(--ink-3)">No subfolders in this lane</div>` : ''}
     </div>
@@ -2226,7 +2475,7 @@ function renderFilesView() {
 
   const crumbsHtml = b.breadcrumbs.map((c, idx) => `
     ${idx > 0 ? '<span class="crumb-sep" aria-hidden="true">›</span>' : ''}
-    <button type="button" class="crumb ${idx===b.breadcrumbs.length-1?'current':''}" onclick="openFolder('${esc(c.prefix)}')">${esc(idx === 0 ? humanizeName(c.label) : c.label)}</button>
+    <button type="button" class="crumb ${idx===b.breadcrumbs.length-1?'current':''}" onclick="openFolder(${jsq(c.prefix)})">${esc(idx === 0 ? humanizeName(c.label) : c.label)}</button>
   `).join('');
 
   let listRows = '';
@@ -2245,12 +2494,12 @@ function renderFilesView() {
     if (b.prefix) {
       const parent = b.prefix.replace(/\/$/,'').split('/').slice(0,-1).join('/');
       const parentPref = parent ? parent + '/' : '';
-      listRows += `<div class="file-row" onclick="openFolder('${esc(parentPref)}')">
+      listRows += `<div class="file-row" role="button" tabindex="0" onclick="openFolder(${jsq(parentPref)})">
         <div class="file-left">${badgeHtml('UP','#64748b','#334155')}<div><div class="file-name">.. (Up one folder)</div></div></div>
       </div>`;
     }
     for (const f of b.folders) {
-      listRows += `<div class="file-row" onclick="openFolder('${esc(f.prefix)}')">
+      listRows += `<div class="file-row" role="button" tabindex="0" onclick="openFolder(${jsq(f.prefix)})">
         <div class="file-left">
           ${badgeHtml('DIR','#fbbf24','#f59e0b')}
           <div style="min-width:0"><div class="file-name">${esc(f.name)}/</div><div class="file-meta">${f.file_count} files · ${fmtBytes(f.total_bytes)}</div></div>
@@ -2262,11 +2511,11 @@ function renderFilesView() {
       const [kind, c1, c2] = badgeStyle(f.name);
       const sel = S.selectedFile === f.key;
       const dlUrl = flyObjectUrl(b.bucket, f.key, f.name);
-      listRows += `<div class="file-row ${sel?'selected':''}" role="button" tabindex="0" onclick="selectFile('${esc(f.key)}')" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();selectFile('${esc(f.key)}')}">
+      listRows += `<div class="file-row ${sel?'selected':''}" onclick="selectFile(${jsq(f.key)})">
         <div class="file-left">
           ${badgeHtml(kind, c1, c2)}
           <div style="min-width:0">
-            <div class="file-name">${esc(f.name)}</div>
+            <button type="button" class="file-name row-open">${esc(f.name)}</button>
             <div class="file-meta">by <strong>${esc(f.uploaded_by_name)}</strong>${f.uploaded_from_device ? ` · ${esc(f.uploaded_from_device)}` : ''} · ${S.tech ? `blake3:${f.blake3_root.slice(0,8)} · ${f.shard_count} RS shards` : new Date(f.created_at).toLocaleString()}</div>
           </div>
         </div>
@@ -2274,8 +2523,8 @@ function renderFilesView() {
           <span class="tnum" style="font-size:11.5px;color:var(--ink-2);margin-right:4px">${fmtBytes(f.size)}</span>
           ${scopeChip(f.storage_scope)}
           <a class="btn-icon" href="${dlUrl}" download="${esc(f.name)}" title="Download" aria-label="Download ${esc(f.name)}">${ico('download')}</a>
-          ${(!pol && S.scope === 'common') ? `<button type="button" class="btn-icon" onclick="copyShareLink('${esc(b.bucket)}','${esc(f.key)}')" title="Share link" aria-label="Share ${esc(f.name)}">${ico('link')}</button>` : ''}
-          ${!pol ? `<button type="button" class="btn-icon btn-icon-danger" onclick="deleteObject('${esc(b.bucket)}','${esc(f.key)}')" title="Delete" aria-label="Delete ${esc(f.name)}">${ico('trash')}</button>` : ''}
+          ${(!pol && S.scope === 'common') ? `<button type="button" class="btn-icon" onclick="copyShareLink(${jsq(b.bucket)},${jsq(f.key)})" title="Share link" aria-label="Share ${esc(f.name)}">${ico('link')}</button>` : ''}
+          ${!pol ? `<button type="button" class="btn-icon btn-icon-danger" onclick="deleteObject(${jsq(b.bucket)},${jsq(f.key)})" title="Delete" aria-label="Delete ${esc(f.name)}">${ico('trash')}</button>` : ''}
         </div>
       </div>`;
     }
@@ -2304,7 +2553,7 @@ function renderFilesView() {
       </div>
       ${p ? `<div class="row">${scopeChip(p.storage_scope)}<span style="font-size:11px;color:var(--ink-3)">by ${esc(p.uploaded_by_name)}</span></div>` : ''}
       ${!p ? `<div class="preview-box">Loading decrypted preview…</div>` :
-        p.kind === 'image' ? `<div class="preview-box"><img src="${p.image_data_url}" alt="${esc(fname)}" /></div>` :
+        p.kind === 'image' ? `<div class="preview-box"><img src="${esc(p.image_data_url)}" alt="${esc(fname)}" /></div>` :
         isVideo ? `<div class="preview-box"><video controls preload="metadata" style="width:100%;max-height:260px;border-radius:8px;background:#000" src="${streamUrl}"></video><div style="font-size:10.5px;color:var(--ink-3);margin-top:6px">O(1) HTTP 206 striped streaming (${fmtBytes(p.size)})</div></div>` :
         isAudio ? `<div class="preview-box"><audio controls preload="metadata" style="width:100%" src="${streamUrl}"></audio><div style="font-size:10.5px;color:var(--ink-3);margin-top:6px">O(1) HTTP 206 striped audio (${fmtBytes(p.size)})</div></div>` :
         p.kind === 'text' ? `<div class="preview-box">${esc(p.text_preview)}${p.truncated ? '\n\n… (truncated at 64 KB)' : ''}</div>` :
@@ -2312,27 +2561,20 @@ function renderFilesView() {
       }
       <div class="row">
         <a class="btn btn-primary btn-sm" href="${dlUrl}" download="${esc(fname)}">↓ Download</a>
-        ${(!pol && S.scope === 'common') ? `<button class="btn btn-sm" onclick="copyShareLink('${esc(b.bucket)}','${esc(S.selectedFile)}')">Copy Link</button>` : ''}
+        ${(!pol && S.scope === 'common') ? `<button class="btn btn-sm" onclick="copyShareLink(${jsq(b.bucket)},${jsq(S.selectedFile)})">Copy Link</button>` : ''}
       </div>
     </div>`;
   }
 
-  const uploadBanner = S.uploadPct !== null ? `
-    <div class="panel panel-pad" style="border-color:rgba(79,124,255,0.45)">
-      <div class="row-between" style="margin-bottom:8px">
-        <strong>Encrypting &amp; RS-Sharding into ${S.scope.replace('_',' ')}: ${esc(S.uploadName)}</strong>
-        <span id="upload-progress-pct" style="color:var(--blue);font-weight:700">${S.uploadPct}%</span>
-      </div>
-      <div class="meter"><div id="upload-progress-fill" class="meter-fill" style="width:${S.uploadPct}%;background:var(--blue)"></div></div>
-    </div>` : '';
+  const uploadBanner = uploadStatusHtml();
 
   const shareBanner = S.shareLink ? `
     <div class="panel panel-pad" style="border-color:rgba(0,113,227,0.35)">
       <div class="row-between" style="margin-bottom:6px;gap:8px;flex-wrap:wrap">
         <div class="row"><span class="chip chip-blue">${S.shareLink.hive_name ? 'Hive Share' : 'Wi-Fi Link · 5m'}</span><strong>${esc(S.shareLink.key)}</strong></div>
         <div class="row">
-          ${S.shareLink.hive_invite_uri ? `<button class="btn btn-primary btn-sm" onclick="copyText('${esc(S.shareLink.hive_invite_uri)}','Copied Hive invite link')">Copy Hive Invite</button>` : ''}
-          <button class="btn ${S.shareLink.hive_invite_uri ? '' : 'btn-primary'} btn-sm" onclick="copyText('${esc(S.shareLink.download_url)}','Copied 5-min Wi-Fi download link')">Copy Wi-Fi Link</button>
+          ${S.shareLink.hive_invite_uri ? `<button class="btn btn-primary btn-sm" onclick="copyText(${jsq(S.shareLink.hive_invite_uri)},'Copied Hive invite link')">Copy Hive Invite</button>` : ''}
+          <button class="btn ${S.shareLink.hive_invite_uri ? '' : 'btn-primary'} btn-sm" onclick="copyText(${jsq(S.shareLink.download_url)},'Copied 5-min Wi-Fi download link')">Copy Wi-Fi Link</button>
           <a class="btn btn-sm" href="${esc(S.shareLink.url)}" target="_blank">Open</a>
           <button class="btn btn-sm" onclick="S.shareLink=null;renderStage(false)">×</button>
         </div>
@@ -2354,7 +2596,7 @@ function renderFilesView() {
     <div class="page-hdr">
       <div>
         <div class="page-title">${esc(S.tech ? b.bucket : humanizeName(b.bucket))} ${scopeChip(S.scope)}</div>
-        <div class="page-sub">${b.total_files} file(s) in this lane · ${fmtBytes(b.total_bytes)} · ${b.peer_vault_shards_hosted > 0 ? `hosting ${b.peer_vault_shards_hosted} opaque peer vault shards · ` : ''}11+ nines durability</div>
+        <div class="page-sub">${b.total_files} file(s) in this lane · ${fmtBytes(b.total_bytes)} · ${b.peer_vault_shards_hosted > 0 ? `hosting ${b.peer_vault_shards_hosted} opaque peer vault shards · ` : ''}${protectionTitle(protection())}</div>
       </div>
       <div class="row">
         ${spaceSelect}
@@ -2366,7 +2608,7 @@ function renderFilesView() {
     ${laneSwitcher}
 
     ${canUploadHere ? `
-    <div class="dropzone" id="dropzone" onclick="document.getElementById('hidden-file-input').click()">
+    <div class="dropzone" id="dropzone" data-pick onclick="document.getElementById('hidden-file-input').click()">
       <div class="row-nowrap" style="gap:12px">
         <div style="color:var(--blue);display:flex">${ico('upload','ico ico-lg')}</div>
         <div>
@@ -2397,7 +2639,7 @@ function renderFilesView() {
 
     <div class="hive-stage" style="cursor:pointer" onclick="setTab('hive')">
       <div class="hive-hdr">
-        <div class="row"><span class="dot" style="background:var(--honey)"></span><strong>${(() => { const g = getActiveTopologyGroup(); return g ? esc(g.group.name) + ' · 3D Colony' : 'Live 3D Honeycomb Colony'; })()}</strong><span style="color:var(--ink-3);font-size:11.5px">${(() => { const tn = getTopologyNodes(); const al = tn.filter(n => n.state === 'Alive').length; return `${al}/${tn.length} devices`; })()} · ${(S.status?.durability?.effective_durability_nines||S.status?.durability?.durability_nines||0).toFixed(1)} Nines</span></div>
+        <div class="row"><span class="dot" style="background:var(--honey)"></span><strong>${(() => { const g = getActiveTopologyGroup(); return g ? esc(g.group.name) + ' · 3D Colony' : 'Live 3D Honeycomb Colony'; })()}</strong><span style="color:var(--ink-3);font-size:11.5px">${(() => { const tn = getTopologyNodes(); const al = tn.filter(n => n.state === 'Alive').length; return `${al}/${tn.length} devices`; })()} · ${ninesLabel(S.status?.durability?.effective_durability_nines||S.status?.durability?.durability_nines)}</span></div>
         <span style="color:var(--honey);font-size:12px;font-weight:600">Enter 3D Hive →</span>
       </div>
       <div class="hive-canvas-slot" id="hive-canvas-slot" data-compact="1" data-h="175" style="height:175px"></div>
@@ -2429,12 +2671,12 @@ function renderGroupsView() {
         </div>
       </div>
       <div class="row">
-        <input class="input" id="pol-guest-name" style="flex:1;min-width:180px" placeholder="Guest name, e.g. Alex (Friend) or Mom's iPhone…" />
-        <select class="select" id="pol-can-upload" style="width:auto">
+        <input class="input" id="pol-guest-name" aria-label="Guest name" style="flex:1;min-width:180px" placeholder="Guest name, e.g. Alex (Friend) or Mom's iPhone…" />
+        <select class="select" id="pol-can-upload" aria-label="What the guest can do" style="width:auto">
           <option value="true">Can Browse + Upload Common</option>
           <option value="false">Read-Only Common</option>
         </select>
-        <select class="select" id="pol-expires" style="width:auto">
+        <select class="select" id="pol-expires" aria-label="When the link expires" style="width:auto">
           <option value="24">24 Hours</option>
           <option value="168" selected>7 Days</option>
           <option value="0">No Expiry</option>
@@ -2454,9 +2696,9 @@ function renderGroupsView() {
               <div style="font-size:11px;color:var(--ink-3);margin-top:3px;word-break:break-all">${esc(link)}</div>
             </div>
             <div class="row">
-              ${!pass.revoked ? `<button class="btn btn-sm" onclick="enterPollinatorPass('${esc(pass.pass_id)}')">Preview</button>` : ''}
-              ${!pass.revoked ? `<button class="btn btn-sm" onclick="copyText('${esc(link)}','Copied Pollinator Pass URL!')">Copy Link</button>` : ''}
-              ${!pass.revoked ? `<button class="btn btn-sm btn-red" onclick="revokePollinator('${esc(pass.pass_id)}')">Remove</button>` : ''}
+              ${!pass.revoked ? `<button class="btn btn-sm" onclick="enterPollinatorPass(${jsq(pass.pass_id)})">Preview</button>` : ''}
+              ${!pass.revoked ? `<button class="btn btn-sm" onclick="copyText(${jsq(link)},'Copied Pollinator Pass URL!')">Copy Link</button>` : ''}
+              ${!pass.revoked ? `<button class="btn btn-sm btn-red" onclick="revokePollinator(${jsq(pass.pass_id)})">Remove</button>` : ''}
             </div>
           </div>`;
         }).join('') : `<div style="font-size:12px;color:var(--ink-3);padding:4px 2px">No Pollinator Passes issued yet: create one above to share Common files safely with guests.</div>`}
@@ -2469,7 +2711,7 @@ function renderGroupsView() {
           <span class="chip ${p.iroh_online ? 'chip-green' : 'chip-gold'}">${p.iroh_online ? 'iroh NAT-P2P Online' : 'LAN Discovery Only'}</span>
           <strong>This Device's Internet P2P Identity</strong>
         </div>
-        ${p.iroh_node_id ? `<button class="btn btn-sm" onclick="copyText('${esc(p.iroh_node_id)}','Copied iroh EndpointId')">Copy Peer ID</button>` : ''}
+        ${p.iroh_node_id ? `<button class="btn btn-sm" onclick="copyText(${jsq(p.iroh_node_id)},'Copied iroh EndpointId')">Copy Peer ID</button>` : ''}
       </div>
       <div class="code-well">${esc(p.iroh_node_id || 'Starting iroh QUIC endpoint…')}</div>
       <div style="font-size:11.5px;color:var(--ink-3);margin-top:8px">Open on iPhone / Android (PWA installable): <strong style="color:var(--ink-2)">${esc(safeLanWebUrl(p.lan_web_ui_url))}</strong></div>
@@ -2531,14 +2773,14 @@ function renderGroupsView() {
                 <span class="chip ${onlineCount > 0 ? 'chip-green' : 'chip-red'}">${onlineCount}/${devs.length} online</span>
                 <span class="chip">${fmtBytes(st.total_local_bytes)} / ${capLbl}</span>
               </div>
-              <div style="font-size:11.5px;color:var(--ink-3);margin-top:3px">Spaces: ${g.buckets.map(b => `<a href="javascript:void(0)" style="color:var(--blue);font-weight:600;margin-right:8px" onclick="selectBucket('${esc(b)}','')">${esc(S.tech ? b : humanizeName(b))}</a>`).join('')} <button class="btn btn-sm" style="padding:2px 8px;font-size:11px" onclick="openCreateSpaceModal('${esc(g.id)}')">+ Space</button></div>
+              <div style="font-size:11.5px;color:var(--ink-3);margin-top:3px">Spaces: ${g.buckets.map(b => `<a href="javascript:void(0)" style="color:var(--blue);font-weight:600;margin-right:8px" onclick="selectBucket(${jsq(b)},'')">${esc(S.tech ? b : humanizeName(b))}</a>`).join('')} <button class="btn btn-sm" style="padding:2px 8px;font-size:11px" onclick="openCreateSpaceModal(${jsq(g.id)})">+ Space</button></div>
             </div>
           </div>
           <div class="row">
-            <button class="btn btn-sm" onclick="selectBucket('${esc(g.buckets[0]||S.bucket)}','')">Open Files</button>
-            <button class="btn btn-cyan btn-sm" onclick="syncGroup('${esc(g.id)}')">Sync</button>
-            <button class="btn btn-sm" onclick="S.expandedGroupQrId=(S.expandedGroupQrId==='${esc(g.id)}'?null:'${esc(g.id)}');renderStage(false)">${S.expandedGroupQrId === g.id ? 'Hide QR' : 'Show QR'}</button>
-            <button class="btn btn-gold btn-sm" onclick="copyText('${esc(ov.magnet_uri)}','Copied s3fly:// Hive invite link!')">Copy Invite Link</button>
+            <button class="btn btn-sm" onclick="selectBucket(${jsq(g.buckets[0]||S.bucket)},'')">Open Files</button>
+            <button class="btn btn-cyan btn-sm" onclick="syncGroup(${jsq(g.id)})">Sync</button>
+            <button class="btn btn-sm" onclick="S.expandedGroupQrId=(S.expandedGroupQrId===${jsq(g.id)}?null:${jsq(g.id)});renderStage(false)">${S.expandedGroupQrId === g.id ? 'Hide QR' : 'Show QR'}</button>
+            <button class="btn btn-gold btn-sm" onclick="copyText(${jsq(ov.magnet_uri)},'Copied s3fly:// Hive invite link!')">Copy Invite Link</button>
           </div>
         </div>
         ${S.expandedGroupQrId === g.id && ov.invite_qr_svg ? `<div style="padding:12px;border-radius:10px;background:var(--well);border:1px solid var(--rim-subtle);display:flex;align-items:center;gap:16px;flex-wrap:wrap">
@@ -2565,7 +2807,7 @@ function renderGroupsView() {
           </div>
           <div class="row" style="gap:6px;flex-wrap:wrap;font-size:11.5px">
             <span style="color:var(--ink-3)">My storage cap for this Hive:</span>
-            ${qPresets.map(([lbl, val]) => `<button class="btn btn-sm ${st.quota_bytes === val ? 'btn-gold' : ''}" style="padding:3px 9px;font-size:11px" onclick="setGroupQuota('${esc(g.id)}', ${val === null ? 'null' : val})">${lbl}</button>`).join('')}
+            ${qPresets.map(([lbl, val]) => `<button class="btn btn-sm ${st.quota_bytes === val ? 'btn-gold' : ''}" style="padding:3px 9px;font-size:11px" onclick="setGroupQuota(${jsq(g.id)}, ${val === null ? 'null' : val})">${lbl}</button>`).join('')}
           </div>
         </div>
         <div style="display:flex;flex-direction:column;gap:8px">
@@ -2584,7 +2826,7 @@ function renderGroupsView() {
                 </div>
                 <div style="display:flex;align-items:center;gap:8px">
                   <span style="color:${!d.online ? 'var(--rose)' : pct>=99?'var(--emerald)':'var(--honey)'};font-weight:600;font-size:11.5px">${d.online ? (pct + '% synced') : ('Last seen ' + fmtLastSeen(d.last_seen))}</span>
-                  ${!d.is_local ? `<button class="btn btn-sm btn-red" onclick="revokeGroupMember('${esc(g.id)}','${esc(d.device_id)}','${esc(d.device_name)}')">Revoke</button>` : ''}
+                  ${!d.is_local ? `<button class="btn btn-sm btn-red" onclick="revokeGroupMember(${jsq(g.id)},${jsq(d.device_id)},${jsq(d.device_name)})">Revoke</button>` : ''}
                 </div>
               </div>
             </div>`;
@@ -2660,7 +2902,7 @@ function renderHiveView() {
         const isSel = ov.group.id === activeGroup?.group?.id;
         const devs = Object.values(ov.group.devices || {});
         const on = devs.filter(d => d.online).length;
-        return `<button class="btn btn-sm ${isSel ? 'btn-gold' : ''}" onclick="selectTopologyGroup('${esc(ov.group.id)}')">${esc(ov.group.name)} · ${on}/${devs.length}</button>`;
+        return `<button class="btn btn-sm ${isSel ? 'btn-gold' : ''}" onclick="selectTopologyGroup(${jsq(ov.group.id)})">${esc(ov.group.name)} · ${on}/${devs.length}</button>`;
       }).join('')}
     </div>` : '';
   return `
@@ -2670,7 +2912,7 @@ function renderHiveView() {
         <div class="row">
           <span class="dot" style="background:var(--honey)"></span>
           <strong>${hiveTitle}</strong>
-          <span class="chip chip-gold">${st ? 'RS('+st.durability.profile.data_shards+','+st.durability.profile.parity_shards+') · '+st.durability.durability_nines.toFixed(1)+' Nines · '+topoAlive+'/'+topoTotal+' devices' : '11+ Nines'}</span>
+          <span class="chip chip-gold">${st ? 'RS('+st.durability.profile.data_shards+','+st.durability.profile.parity_shards+') · '+ninesLabel(st.durability.durability_nines)+' · '+topoAlive+'/'+topoTotal+' devices' : 'Loading'}</span>
         </div>
         <div class="row" style="font-size:11.5px;color:var(--ink-2)">
           <span class="row-nowrap" style="gap:5px"><span class="dot" style="background:var(--emerald)"></span>Prime Device</span>
@@ -2684,8 +2926,8 @@ function renderHiveView() {
     ${st ? `<div class="kpi-grid">
       <div class="panel panel-pad">
         <span style="font-size:11px;color:var(--ink-3);font-weight:700">EFFECTIVE DURABILITY</span>
-        <div class="kpi-val">${(st.durability.effective_durability_nines || st.durability.durability_nines).toFixed(1)} Nines</div>
-        <div style="font-size:11.5px;color:var(--ink-2)">IID max ${st.durability.durability_nines.toFixed(1)} · ${st.durability.distinct_failure_domains || topoAlive} failure zone(s) · survives ${st.durability.max_simultaneous_losses} losses</div>
+        <div class="kpi-val">${protection().simulated ? 'Not measured' : ninesLabel(st.durability.effective_durability_nines || st.durability.durability_nines)}</div>
+        <div style="font-size:11.5px;color:var(--ink-2)">${protection().simulated ? 'These devices are simulated on one computer. ' : ''}IID max ${st.durability.durability_nines.toFixed(1)} · ${st.durability.distinct_failure_domains || topoAlive} failure zone(s) · survives ${st.durability.max_simultaneous_losses} losses</div>
       </div>
       <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">AVAILABILITY</span><div class="kpi-val">${st.durability.availability_percent.toFixed(4)}%</div><div style="font-size:11.5px;color:var(--ink-2)">${topoAlive}/${topoTotal} online · ${topoTotal} in hive</div></div>
       <div class="panel panel-pad"><span style="font-size:11px;color:var(--ink-3);font-weight:700">YOUTH MIGRATIONS</span><div class="kpi-val">${st.total_youth_migrations} Shards</div><div style="font-size:11.5px;color:var(--ink-2)">${topoAging} aging / high-wear device(s) flagged</div></div>
@@ -2742,7 +2984,7 @@ function renderHiveView() {
               <span class="chip ${badgeCls}">${badgeLbl}</span>
               ${smartBadge}
             </div>
-            ${!pol && S.tech && isCluster ? `<button class="btn btn-sm ${up?'btn-red':'btn-green'}" style="flex-shrink:0" onclick="toggleNode('${esc(n.id)}',${up})">${up?'Offline':'Revive'}</button>` : `<span style="font-size:11px;color:var(--ink-3);flex-shrink:0">${esc(n.zone || n.id)}</span>`}
+            ${!pol && S.tech && isCluster ? `<button class="btn btn-sm ${up?'btn-red':'btn-green'}" style="flex-shrink:0" onclick="toggleNode(${jsq(n.id)},${up})">${up?'Offline':'Revive'}</button>` : `<span style="font-size:11px;color:var(--ink-3);flex-shrink:0">${esc(n.zone || n.id)}</span>`}
           </div>
           <div class="row-between tnum" style="font-size:11.5px;color:var(--ink-2)">
             <span>Age <strong>${ageTxt}</strong> · Weight <strong style="color:${aging?'var(--amber)':'var(--emerald)'}">${wt}%</strong>${diskUsedPct!==null?` · Disk ${diskUsedPct}%`:''}${pwrBadge?` · ${pwrBadge}`:''}${upBadge?` · ${upBadge}`:''}</span>
@@ -2941,7 +3183,7 @@ function renderV3LabView() {
         <div style="max-height:210px;overflow:auto;display:flex;flex-direction:column;gap:6px">
           ${(S.nodes||[]).slice(0,12).map(n => `<div class="row-between" style="padding:7px 9px;border-radius:9px;background:var(--well);font-size:12px">
             <div><strong>${esc(n.id)}</strong> <span style="color:var(--ink-3)">${esc(n.device_profile?.model_name||'')}</span></div>
-            <select class="input" style="width:130px;padding:4px 6px;font-size:11.5px" onchange="changeNodeRole('${esc(n.id)}', this.value)">
+            <select class="input" style="width:130px;padding:4px 6px;font-size:11.5px" onchange="changeNodeRole(${jsq(n.id)}, this.value)">
               ${['anchor','mobile','dormant','cloud_witness','edge_cache','client_only'].map(r => `<option value="${r}" ${(n.device_profile?.storage_role||'anchor')===r?'selected':''}>${r.replace('_',' ')}</option>`).join('')}
             </select>
           </div>`).join('')}
@@ -2952,11 +3194,11 @@ function renderV3LabView() {
         <div class="row-between"><strong>Immutable WORM Recovery Snapshots</strong><span class="chip chip-green">${snaps.length} locked</span></div>
         ${snaps.length ? snaps.slice(0,5).map(s => `<div class="row-between" style="padding:8px 10px;border-radius:9px;background:var(--well);font-size:12px">
           <div><strong>${esc(s.label)}</strong><div style="font-size:11px;color:var(--ink-2)">${s.object_count} objs · ${s.pinned_shard_count} pinned shards · Locked until ${esc((s.locked_until||'').slice(0,10))}</div></div>
-          <button class="btn btn-sm" onclick="restoreWormSnapshot('${esc(s.snapshot_id)}')">Restore</button>
+          <button class="btn btn-sm" onclick="restoreWormSnapshot(${jsq(s.snapshot_id)})">Restore</button>
         </div>`).join('') : '<div style="font-size:12px;color:var(--ink-3)">No WORM snapshots yet. Click "+ 30-Day WORM Snapshot" to lock a ransomware-proof recovery point.</div>'}
         ${shares.length ? `<div class="code-well" style="font-size:11px;display:flex;flex-direction:column;gap:6px"><strong>Shamir ${shares[0].threshold}-of-${shares[0].total_shares} Vault Recovery Shares (Commitment ${esc(shares[0].secret_commitment)}):</strong>${shares.map(sh => {
           const sharePayload = `s3hive-share-v1:${sh.index}:${sh.holder_label}:${sh.data_hex}`;
-          return `<div class="row-between" style="gap:8px;flex-wrap:nowrap"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">#${sh.index} (${esc(sh.holder_label)}): <code>${esc(sh.data_hex)}</code></span><button class="btn btn-sm" style="flex-shrink:0" onclick="copyText('${esc(sharePayload)}','Copied full Shamir share #${sh.index}')">Copy Share #${sh.index}</button></div>`;
+          return `<div class="row-between" style="gap:8px;flex-wrap:nowrap"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">#${sh.index} (${esc(sh.holder_label)}): <code>${esc(sh.data_hex)}</code></span><button class="btn btn-sm" style="flex-shrink:0" onclick="copyText(${jsq(sharePayload)},'Copied full Shamir share #${sh.index}')">Copy Share #${sh.index}</button></div>`;
         }).join('')}</div>` : ''}
       </div>
     </div>
@@ -3130,7 +3372,7 @@ function renderSettingsView() {
         <span class="chip chip-gold">${esc(S.viewer?.bee_id || '')}</span>
       </div>
       <div class="row">
-        <input class="input" id="bee-name-input" value="${esc(S.viewer?.display_name || '')}" placeholder="e.g. Samarth" style="flex:1" />
+        <input class="input" id="bee-name-input" aria-label="Your name" value="${esc(S.viewer?.display_name || '')}" placeholder="e.g. Samarth" style="flex:1" />
         <button class="btn btn-primary" onclick="submitBeeName()">Save Name</button>
       </div>
     </div>
@@ -3159,8 +3401,8 @@ function renderSettingsView() {
         <div class="row">
           <span class="chip chip-violet">${esc(v.owner_id || '')}</span>
           <button class="btn btn-primary btn-sm" onclick="S.showIdQr=!S.showIdQr;renderStage(false)">${S.showIdQr ? 'Hide QR' : 'Show Pairing QR'}</button>
-          <button class="btn btn-sm" onclick="copyText('${esc(v.identity_uri||'')}','Copied s3fly://identity pairing link')">Copy Link</button>
-          <button class="btn btn-sm" onclick="copyText('${esc(v.recovery_phrase||'')}','Copied 16-word Private Vault recovery phrase')">Copy Key</button>
+          <button class="btn btn-sm" onclick="copyText(${jsq(v.identity_uri||'')},'Copied s3fly://identity pairing link')">Copy Link</button>
+          <button class="btn btn-sm" onclick="copyText(${jsq(v.recovery_phrase||'')},'Copied 16-word Private Vault recovery phrase')">Copy Key</button>
         </div>
       </div>
       ${S.showIdQr && v.qr_svg ? `<div style="padding:14px;border-radius:12px;background:var(--well);border:1px solid var(--rim-subtle);display:flex;align-items:center;gap:18px;flex-wrap:wrap">
@@ -3171,11 +3413,9 @@ function renderSettingsView() {
           <div style="font-size:11.5px;color:var(--honey)">Keep this QR private: only scan it with devices you personally own.</div>
         </div>
       </div>` : ''}
-      ${words.length ? `<div class="ev-words-grid">
-        ${words.map((w, i) => `<div class="ev-word-pill"><span class="ev-word-num">${String(i+1).padStart(2,'0')}</span><strong style="font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px">${esc(w)}</strong></div>`).join('')}
-      </div>` : ''}
+      ${recoveryWordsHtml(words)}
       <div class="row">
-        <input class="input" id="recover-phrase-input" placeholder="Link this computer: paste s3fly://identity?... or 16-word recovery phrase..." style="flex:1" />
+        <input class="input" id="recover-phrase-input" aria-label="Pairing link or 16 recovery words" placeholder="Link this computer: paste s3fly://identity?... or 16-word recovery phrase..." style="flex:1" />
         <button class="btn btn-primary" onclick="submitRecoverVault()">Link Device</button>
       </div>
     </div>
@@ -3190,16 +3430,16 @@ function renderSettingsView() {
         <span class="chip">${S.syncFolders.length} Rule(s)</span>
       </div>
       <div class="row">
-        <input class="input" id="sf-path" style="flex:2;min-width:190px" placeholder="/Users/you/Documents/FamilySync" />
-        <select class="select" id="sf-bucket" style="width:auto">
+        <input class="input" id="sf-path" aria-label="Folder on this computer" style="flex:2;min-width:190px" placeholder="/Users/you/Documents/FamilySync" />
+        <select class="select" id="sf-bucket" aria-label="Folder in your drive" style="width:auto">
           ${S.buckets.map(bk => `<option value="${esc(bk.name)}" ${bk.name===S.bucket?'selected':''}>${esc(humanizeName(bk.name))}</option>`).join('') || '<option value="my-hive">My Hive</option>'}
         </select>
-        <select class="select" id="sf-scope" style="width:auto">
+        <select class="select" id="sf-scope" aria-label="Who can see it" style="width:auto">
           <option value="common">Common</option>
           <option value="private_vault">Private</option>
           <option value="local_only">Local</option>
         </select>
-        <input class="input" id="sf-prefix" style="flex:1;min-width:100px" placeholder="optional prefix/" />
+        <input class="input" id="sf-prefix" aria-label="Subfolder in your drive" style="flex:1;min-width:100px" placeholder="optional prefix/" />
         <button class="btn btn-primary" onclick="submitAddSyncFolder()">+ Sync Folder</button>
       </div>
       <div style="display:flex;flex-direction:column;gap:8px">
@@ -3218,9 +3458,9 @@ function renderSettingsView() {
               </div>
             </div>
             <div class="row">
-              <button class="btn btn-sm btn-primary" onclick="runSyncFolderNow('${esc(r.id)}')">Sync Now</button>
-              <button class="btn btn-sm" onclick="toggleSyncFolder('${esc(r.id)}',${!r.enabled})">${r.enabled ? 'Pause' : 'Resume'}</button>
-              <button class="btn btn-sm btn-red" onclick="removeSyncFolder('${esc(r.id)}')">Remove</button>
+              <button class="btn btn-sm btn-primary" onclick="runSyncFolderNow(${jsq(r.id)})">Sync Now</button>
+              <button class="btn btn-sm" onclick="toggleSyncFolder(${jsq(r.id)},${!r.enabled})">${r.enabled ? 'Pause' : 'Resume'}</button>
+              <button class="btn btn-sm btn-red" onclick="removeSyncFolder(${jsq(r.id)})">Remove</button>
             </div>
           </div>
         `).join('') : `<div style="font-size:12px;color:var(--ink-3)">No local folders synced yet — add a folder above to mirror it automatically with your Hive.</div>`}
@@ -3260,7 +3500,7 @@ function renderSettingsView() {
               </div>
               <div style="font-size:11px;color:var(--ink-3);margin-top:3px">${esc(w.endpoint)}</div>
             </div>
-            <button class="btn btn-sm btn-red" onclick="removeWitness('${esc(w.node_id)}')">Detach</button>
+            <button class="btn btn-sm btn-red" onclick="removeWitness(${jsq(w.node_id)})">Detach</button>
           </div>
         `).join('') : `<div style="font-size:12px;color:var(--ink-3)">No S3 Cloud Witness attached yet — attach a cheap B2/R2/S3 bucket to eliminate sleeping-laptop quorum outages.</div>`}
       </div>
@@ -3272,7 +3512,7 @@ function renderSettingsView() {
         <span class="chip ${S.auth.passcode_enabled ? 'chip-green' : ''}">${S.auth.passcode_enabled ? 'Passcode Active' : 'No Passcode'}</span>
       </div>
       <div class="row">
-        <input class="input" id="new-passcode-input" type="password" placeholder="Enter new LAN passcode (leave blank &amp; click Save to disable)…" style="flex:1" />
+        <input class="input" id="new-passcode-input" aria-label="New passcode" type="password" placeholder="Enter new LAN passcode (leave blank &amp; click Save to disable)…" style="flex:1" />
         <button class="btn btn-primary" onclick="submitSetPasscode()">Save Passcode</button>
       </div>
     </div>
@@ -3305,7 +3545,7 @@ function openIdentityModal() {
       ${activePasses.length ? `<div style="display:flex;flex-direction:column;gap:6px">
         ${activePasses.map(p => `<div class="row-between" style="padding:9px 12px;border-radius:10px;background:var(--well)">
           <span><strong>${esc(p.guest_name)}</strong> <span style="color:var(--ink-3);font-size:11px">(${esc(p.pass_id)})</span></span>
-          <button class="btn btn-sm" onclick="closeModals();enterPollinatorPass('${esc(p.pass_id)}')">Switch Into Pass</button>
+          <button class="btn btn-sm" onclick="closeModals();enterPollinatorPass(${jsq(p.pass_id)})">Switch Into Pass</button>
         </div>`).join('')}
       </div>` : ''}
     ` : ''}
@@ -3349,7 +3589,7 @@ async function submitIssuePollinator() {
   });
   const baseWeb = safeLanWebUrl(S.p2p?.lan_web_ui_url);
   const link = `${baseWeb}?pass=${encodeURIComponent(pass.pass_id)}`;
-  copyText(link, `Issued Pollinator Pass '${pass.pass_id}' for ${guest_name} & copied guest link!`);
+  copyText(link, `Copied a guest link for ${guest_name}`);
   document.getElementById('pol-guest-name').value = '';
   await refreshAll(false);
 }
@@ -3409,7 +3649,7 @@ async function runSearch(q) {
     html += files.slice(0,12).map(f => {
       const [lbl, cls] = evFileKindClass(f.name);
       const loc = ev ? humanizeName(f.bucket) + (f.folder ? '/' + f.folder : '') : f.bucket + '/' + f.folder;
-      return `<div class="search-hit" onclick="closeModals();S.scope='${esc(f.storage_scope)}';selectBucket('${esc(f.bucket)}','${esc(f.folder)}').then(()=>selectFile('${esc(f.key)}'))">
+      return `<div class="search-hit" role="button" tabindex="0" onclick="closeModals();S.scope=${jsq(f.storage_scope)};selectBucket(${jsq(f.bucket)},${jsq(f.folder)}).then(()=>selectFile(${jsq(f.key)}))">
         <div class="search-hit-left">
           <div class="ev-icon-box ${cls}" style="width:30px;height:30px;border-radius:8px;font-size:9px">${esc(lbl)}</div>
           <div class="search-hit-text">
@@ -3423,7 +3663,7 @@ async function runSearch(q) {
   }
   if (res.folders.length) {
     html += `<div style="font-size:10.5px;font-weight:700;letter-spacing:0.05em;color:var(--ink-3);padding:6px 8px 4px">FOLDERS (${res.folders.length})</div>`;
-    html += res.folders.slice(0,8).map(f => `<div class="search-hit" onclick="closeModals();selectBucket('${esc(f.bucket)}','${esc(f.prefix)}')">
+    html += res.folders.slice(0,8).map(f => `<div class="search-hit" role="button" tabindex="0" onclick="closeModals();selectBucket(${jsq(f.bucket)},${jsq(f.prefix)})">
       <div class="search-hit-left">
         <div class="ev-icon-box" style="width:30px;height:30px;border-radius:8px;background:rgba(0,113,227,0.10);color:var(--blue)">${ico('folder')}</div>
         <div class="search-hit-text">
@@ -3436,7 +3676,7 @@ async function runSearch(q) {
   }
   if (res.buckets.length) {
     html += `<div style="font-size:10.5px;font-weight:700;letter-spacing:0.05em;color:var(--ink-3);padding:6px 8px 4px">SPACES (${res.buckets.length})</div>`;
-    html += res.buckets.map(b => `<div class="search-hit" onclick="closeModals();selectBucket('${esc(b.name)}','')">
+    html += res.buckets.map(b => `<div class="search-hit" role="button" tabindex="0" onclick="closeModals();selectBucket(${jsq(b.name)},'')">
       <div class="search-hit-left">
         <div class="ev-icon-box" style="width:30px;height:30px;border-radius:8px;background:rgba(52,199,89,0.12);color:var(--emerald)">${ico('globe')}</div>
         <div class="search-hit-text"><span class="search-hit-title">${esc(ev ? humanizeName(b.name) : b.name)}</span></div>
@@ -3446,7 +3686,7 @@ async function runSearch(q) {
   }
   if (res.groups.length) {
     html += `<div style="font-size:10.5px;font-weight:700;letter-spacing:0.05em;color:var(--ink-3);padding:6px 8px 4px">${ev ? 'FAMILY GROUPS' : 'SWARM GROUPS'} (${res.groups.length})</div>`;
-    html += res.groups.map(g => `<div class="search-hit" onclick="closeModals();setTab('groups')">
+    html += res.groups.map(g => `<div class="search-hit" role="button" tabindex="0" onclick="closeModals();setTab('groups')">
       <div class="search-hit-left">
         <div class="ev-icon-box" style="width:30px;height:30px;border-radius:8px;background:rgba(255,149,0,0.12);color:var(--honey)">${ico('users')}</div>
         <div class="search-hit-text"><span class="search-hit-title">${esc(g.name)}</span></div>
@@ -3542,14 +3782,14 @@ async function syncGroup(id) {
   await refreshAll(false);
 }
 async function addSimDevice(id) {
-  const name = prompt('Device name to join & seed:', 'MacBook-Air-LAN');
+  const name = await ask({ title: 'Add a simulated device', text: 'For testing only. It runs on this computer and does not add a backup copy.', field: 'Device name', value: 'MacBook-Air-LAN', action: 'Add device' });
   if (!name) return;
   await apiPost(`/_fly/groups/${encodeURIComponent(id)}/devices`, { device_name: name });
   toast(`Added '${name}' & synced all group pieces`);
   await refreshAll(false);
 }
 async function revokeGroupMember(groupId, deviceId, deviceName) {
-  if (!confirm(`Revoke '${deviceName}' from this group and rotate the group encryption key epoch?`)) return;
+  if (!await ask({ title: `Remove “${deviceName}” from this group?`, text: 'The group gets a new encryption key, so this device can’t read anything added from now on. It keeps files it already has.', action: 'Remove device', danger: true })) return;
   try {
     const ov = await apiPost(`/_fly/groups/${encodeURIComponent(groupId)}/revoke`, { device_id: deviceId });
     toast(`Revoked '${deviceName}' — rotated to Key Epoch #${ov.group.key_epoch}!`);
@@ -3598,7 +3838,7 @@ async function toggleSyncFolder(id, enabled) {
   await refreshAll(false);
 }
 async function removeSyncFolder(id) {
-  if (!confirm('Stop syncing this local folder? (Local files & Hive objects are kept untouched.)')) return;
+  if (!await ask({ title: 'Stop syncing this folder?', text: 'Files stay where they are, on this computer and in your drive. New changes stop syncing.', action: 'Stop syncing' })) return;
   await apiPost(`/_fly/sync-folders/${encodeURIComponent(id)}/remove`, {});
   toast('Removed folder sync rule');
   await refreshAll(false);
@@ -3622,7 +3862,7 @@ async function submitAttachWitness() {
   } catch (e) { toast('Attach witness failed: ' + e.message, true); }
 }
 async function removeWitness(id) {
-  if (!confirm(`Detach S3 Cloud Witness '${id}'?`)) return;
+  if (!await ask({ title: `Detach cloud witness “${id}”?`, text: 'S3-Hive stops writing backup pieces to it. Files that relied on it have one fewer copy.', action: 'Detach', danger: true })) return;
   await apiPost(`/_fly/witnesses/${encodeURIComponent(id)}/remove`, {});
   toast(`Detached S3 Cloud Witness '${id}'`);
   await refreshAll(false);
@@ -3669,7 +3909,34 @@ async function submitSetPasscode() {
 window.addEventListener('keydown', e => {
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); }
   else if (e.key === 'Escape') closeModals();
+  else if (e.key === 'Tab') keepTabInDialog(e);
 });
+document.addEventListener('keydown', e => {
+  const el = e.target;
+  if ((e.key === 'Enter' || e.key === ' ') && el.tagName !== 'BUTTON' && el.matches('[role="button"]')) {
+    e.preventDefault();
+    el.click();
+  }
+  if (!el.closest('#modal-search')) return;
+  const hits = [...document.querySelectorAll('#search-results .search-hit')];
+  const at = hits.indexOf(el);
+  if (e.key === 'ArrowDown' && hits.length) { e.preventDefault(); hits[Math.min(at + 1, hits.length - 1)].focus(); }
+  else if (e.key === 'ArrowUp' && at >= 0) { e.preventDefault(); (hits[at - 1] || document.getElementById('search-input')).focus(); }
+  else if (e.key === 'Enter' && el.id === 'search-input' && hits.length) { e.preventDefault(); hits[0].click(); }
+});
+document.addEventListener('focusin', e => {
+  if (!e.target.closest('.modal-backdrop')) lastPageFocus = e.target;
+});
+function keepTabInDialog(e) {
+  const box = document.querySelector('.modal-backdrop.open');
+  if (!box) return;
+  const stops = [...box.querySelectorAll('button, input, select, [tabindex="0"]')].filter(x => x.offsetParent !== null);
+  if (!stops.length) return;
+  const first = stops[0], last = stops[stops.length - 1];
+  if (!box.contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+  else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+}
 
 /* 60fps Rock-Solid 3D Isometric Honeycomb Colony Canvas (ZERO Retina blowup, ZERO flicker!) */
 const HEX_SPIRAL = [[0,0],[1,0],[0,1],[-1,1],[-1,0],[0,-1],[1,-1],[2,0],[1,1],[0,2],[-1,2],[-2,2],[-2,1],[-2,0],[-1,-1],[0,-2],[1,-2],[2,-2],[2,-1]];

@@ -45,7 +45,7 @@ android {
         // and far above previously published workflow run numbers (max 12).
         // Local builds without the env var default to 1.
         versionCode = (System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull() ?: 1).coerceAtLeast(1)
-        versionName = "0.1.0"
+        versionName = System.getenv("S3_HIVE_VERSION")?.takeIf { it.isNotBlank() } ?: "0.1.0"
 
         ndk {
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")

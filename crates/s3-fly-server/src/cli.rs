@@ -2,19 +2,26 @@ use anyhow::Result;
 use clap::{CommandFactory, FromArgMatches, Parser};
 use s3_fly_core::crypto::SigV4Credentials;
 use s3_fly_core::{DeviceClass, DeviceProfile, ErasureProfile, StorageVisibility};
-use crate::{build_router_with_options, resolve_server_security_config, WebUiAuth};
+use crate::{build_router_with_cors, resolve_server_security_config, WebUiAuth};
 use s3_fly_swarm::{HiveOrganism, S3WitnessConfig};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
+
+/// Release builds set `S3_HIVE_VERSION` from the git tag; local builds report the crate version.
+const VERSION: &str = match option_env!("S3_HIVE_VERSION") {
+    Some(v) if !v.is_empty() => v,
+    _ => env!("CARGO_PKG_VERSION"),
+};
 
 #[derive(Parser, Debug)]
 #[command(
     name = "s3-hive",
+    version = VERSION,
     about = "S3-Hive self-hosted peer-to-peer S3-compatible object storage node & gateway"
 )]
 struct Args {
-    /// Unique host/bee node ID in the hive (env: S3_HIVE_NODE_ID)
+    /// Unique host/bee node ID in the hive (default: random, saved in the data folder; env: S3_HIVE_NODE_ID)
     #[arg(long)]
     node_id: Option<String>,
 
@@ -117,6 +124,30 @@ struct Args {
     /// Optional Web UI passcode hash/secret on boot (env: S3_HIVE_WEB_PASSCODE)
     #[arg(long)]
     web_passcode: Option<String>,
+
+    /// Browser origin allowed to call the S3 API cross-origin, repeatable, or `*` (default: none; env: S3_HIVE_CORS_ORIGINS, comma-separated)
+    #[arg(long = "cors-origin")]
+    cors_origins: Vec<String>,
+}
+
+/// Every computer in a hive needs its own id, so a new data folder gets a random one. Folders made
+/// before that keep the old shared default, because their files are stored under it.
+pub fn load_or_create_node_id(data_dir: &Path) -> std::io::Result<String> {
+    const OLD_DEFAULT: &str = "bee-queen-01";
+    let file = data_dir.join("node_id");
+    if let Ok(saved) = std::fs::read_to_string(&file) {
+        if !saved.trim().is_empty() {
+            return Ok(saved.trim().to_string());
+        }
+    }
+    let id = if data_dir.join("nodes").join(OLD_DEFAULT).exists() {
+        OLD_DEFAULT.to_string()
+    } else {
+        format!("bee-{}", &uuid::Uuid::new_v4().simple().to_string()[..8])
+    };
+    std::fs::create_dir_all(data_dir)?;
+    std::fs::write(&file, &id)?;
+    Ok(id)
 }
 
 fn env_str(key: &str) -> Option<String> {
@@ -183,10 +214,6 @@ pub async fn run_cli(bin_name: &'static str) -> Result<()> {
     let matches = cmd.get_matches();
     let args = Args::from_arg_matches(&matches)?;
 
-    let node_id = args
-        .node_id
-        .or_else(|| env_str("S3_HIVE_NODE_ID"))
-        .unwrap_or_else(|| "bee-queen-01".to_string());
     let bind = args
         .bind
         .or_else(|| env_str("S3_HIVE_BIND"))
@@ -200,6 +227,10 @@ pub async fn run_cli(bin_name: &'static str) -> Result<()> {
         .data_dir
         .or_else(|| env_str("S3_HIVE_DATA_DIR").map(PathBuf::from))
         .unwrap_or_else(|| PathBuf::from("./.s3-fly-data"));
+    let node_id = match args.node_id.or_else(|| env_str("S3_HIVE_NODE_ID")) {
+        Some(id) => id,
+        None => load_or_create_node_id(&data_dir)?,
+    };
     let virtual_peers = args
         .virtual_peers
         .or_else(|| env_str("S3_HIVE_VIRTUAL_PEERS").and_then(|s| s.parse().ok()))
@@ -469,7 +500,24 @@ pub async fn run_cli(bin_name: &'static str) -> Result<()> {
     {
         web_auth.set_passcode(Some(&passcode));
     }
-    let app = build_router_with_options(hive, endpoint_url, web_auth, require_s3_auth);
+    let mut cors_origins = args.cors_origins;
+    if cors_origins.is_empty() {
+        cors_origins = env_str("S3_HIVE_CORS_ORIGINS")
+            .map(|raw| {
+                raw.split(',')
+                    .map(|o| o.trim().to_string())
+                    .filter(|o| !o.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
+    let app = build_router_with_cors(
+        hive,
+        endpoint_url,
+        web_auth,
+        require_s3_auth,
+        &cors_origins,
+    );
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     axum::serve(
         listener,

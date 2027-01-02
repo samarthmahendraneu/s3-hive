@@ -57,6 +57,7 @@ unset IOS_CERTIFICATE_BASE64 IOS_CERTIFICATE_PASSWORD IOS_PROVISIONING_PROFILE_B
 
 xcodebuild -project ios/S3HiveApp/S3HiveApp.xcodeproj -scheme S3HiveApp -configuration Release \
   -destination 'generic/platform=iOS' -archivePath build/S3HiveApp.xcarchive \
+  ${S3_HIVE_VERSION:+MARKETING_VERSION="$S3_HIVE_VERSION"} CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER:-1}" \
   CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$team" CODE_SIGN_IDENTITY="Apple Distribution" \
   PROVISIONING_PROFILE_SPECIFIER="$profile_uuid" archive 2>&1 | tee build/xcodebuild.log
 

@@ -3,6 +3,11 @@ name: Build Native iOS App (IPA + Embedded Rust XCFramework)
 on:
   workflow_call:
     inputs:
+      version:
+        description: Version to stamp on the packages (release tag without the v)
+        type: string
+        required: false
+        default: ''
       sign_for_registered_devices:
         description: Export an Apple-signed IPA for registered devices
         type: boolean
@@ -17,12 +22,35 @@ on:
   push:
     branches: [ main ]
     paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'crates/s3-fly-ios/**'
       - 'crates/s3-fly-core/**'
       - 'crates/s3-fly-storage/**'
       - 'crates/s3-fly-swarm/**'
       - 'ios/**'
       - '.github/workflows/ios-build.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/s3-fly-ios/**'
+      - 'crates/s3-fly-core/**'
+      - 'crates/s3-fly-storage/**'
+      - 'crates/s3-fly-swarm/**'
+      - 'ios/**'
+      - '.github/workflows/ios-build.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  S3_HIVE_VERSION: ${{ inputs.version }}
 
 jobs:
   build-ios-ipa:
@@ -77,6 +105,8 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
             AD_HOC_CODE_SIGNING_ALLOWED=NO \
+            ${S3_HIVE_VERSION:+MARKETING_VERSION="$S3_HIVE_VERSION"} \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             build 2>&1 | tee build/xcodebuild.log; then
             {
               echo "### xcodebuild failed (key diagnostics)"
