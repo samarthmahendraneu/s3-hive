@@ -25,7 +25,8 @@ use s3_fly_core::dedup::{
 use s3_fly_core::durability::{compute_realistic_durability_report, DurabilityReport};
 use s3_fly_core::erasure;
 use s3_fly_core::placement::{
-    rank_peers_for_read, select_availability_aware_nodes, select_placement_nodes,
+    plan_single_loss_copies, rank_peers_for_read, select_availability_aware_nodes,
+    select_placement_nodes, tolerated_host_losses,
 };
 use s3_fly_core::redundancy::select_hybrid_strategy;
 use s3_fly_core::{
@@ -44,10 +45,10 @@ use s3_fly_storage::{
     ListObjectsResult, MetadataStore, SnapshotStore, VaultDedupIndex,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
@@ -91,6 +92,9 @@ pub struct OrganismStatus {
     pub total_logical_bytes: u64,
     pub total_shards_stored: usize,
     pub degraded_shards: usize,
+    /// Files that losing one more host would destroy (not counting "this device only" files).
+    #[serde(default)]
+    pub exposed_objects: usize,
     pub total_heals: u64,
     pub viral_mitosis_clones: u64,
     pub total_youth_migrations: u64,
@@ -237,6 +241,7 @@ pub struct HiveOrganism {
     pub(crate) por_audits_failed: AtomicU64,
     pub(crate) total_compression_saved_bytes: AtomicU64,
     gossip_tick_count: AtomicU64,
+    name_clash_reported: AtomicBool,
     active_syncs: DashMap<String, ObjectSyncProgress>,
 }
 
@@ -300,7 +305,9 @@ impl HiveOrganism {
             .map_err(|e| S3FlyError::Internal(format!("http client init failed: {e}")))?;
 
         let peers = DashMap::new();
-        let mut local_info = NodeInfo::new(node_id.clone(), bind_addr.clone(), zone);
+        // Peers dial this address, so "every interface" (0.0.0.0) must become a real one.
+        let advertised = if bind_addr.contains("0.0.0.0:") { lan_endpoint.clone() } else { bind_addr.clone() };
+        let mut local_info = NodeInfo::new(node_id.clone(), advertised, zone);
         local_info.device_profile = DeviceProfile::detect_local();
         local_info.device_profile.refresh_live_telemetry(&data_dir);
         if local_info.device_profile.disk_total_bytes > 0 {
@@ -355,6 +362,7 @@ impl HiveOrganism {
             heal_lock: tokio::sync::Mutex::new(()),
             total_heals: AtomicU64::new(0),
             gossip_tick_count: AtomicU64::new(0),
+            name_clash_reported: AtomicBool::new(false),
             viral_mitosis_clones: AtomicU64::new(0),
             total_youth_migrations: AtomicU64::new(0),
             total_gc_reclaimed_bytes: AtomicU64::new(0),
@@ -2046,14 +2054,37 @@ impl HiveOrganism {
             ));
         }
 
-        let mut futs = FuturesUnordered::new();
-        let mut shard_descriptors = vec![None; profile.total_shards()];
+        let mut targets: Vec<Vec<NodeId>> = (0..profile.total_shards())
+            .map(|idx| vec![selected[idx % selected.len()].id.clone()])
+            .collect();
+        for (idx, node_id) in self.plan_copies(&targets, all_nodes, profile.data_shards) {
+            targets[idx].push(node_id);
+        }
 
-        for (idx, shard_bytes) in encoded.shards.into_iter().enumerate() {
-            let target_node = &selected[idx % selected.len()];
-            let node_id = target_node.id.clone();
-            let hash = encoded.shard_hashes[idx].clone();
-            let shard_len = shard_bytes.len();
+        let mut futs = FuturesUnordered::new();
+        let mut shards: Vec<ShardDescriptor> = encoded
+            .shards
+            .iter()
+            .enumerate()
+            .map(|(idx, bytes)| ShardDescriptor {
+                index: idx,
+                is_parity: idx >= profile.data_shards,
+                blake3_hash: encoded.shard_hashes[idx].clone(),
+                size: bytes.len(),
+                assigned_nodes: Vec::new(),
+            })
+            .collect();
+        let placements: Vec<(usize, Bytes, NodeId)> = encoded
+            .shards
+            .into_iter()
+            .map(Bytes::from)
+            .zip(&targets)
+            .enumerate()
+            .flat_map(|(idx, (bytes, ids))| ids.iter().map(move |id| (idx, bytes.clone(), id.clone())))
+            .collect();
+
+        for (idx, shard_bytes, node_id) in placements {
+            let hash = shards[idx].blake3_hash.clone();
             let peer = self
                 .peers
                 .get(&node_id)
@@ -2062,40 +2093,25 @@ impl HiveOrganism {
 
             futs.push(tokio::spawn(async move {
                 let res = peer.put_shard(&hash, &shard_bytes).await;
-                (idx, node_id, hash, shard_len, res)
+                (idx, node_id, res)
             }));
         }
 
-        let mut successes = 0usize;
         while let Some(joined) = futs.next().await {
-            let (idx, node_id, hash, shard_len, res) =
-                joined.map_err(|e| S3FlyError::Internal(e.to_string()))?;
+            let (idx, node_id, res) = joined.map_err(|e| S3FlyError::Internal(e.to_string()))?;
             match res {
                 Ok(rtt_ms) => {
-                    successes += 1;
                     self.update_peer_rtt(&node_id, rtt_ms, true);
-                    shard_descriptors[idx] = Some(ShardDescriptor {
-                        index: idx,
-                        is_parity: idx >= profile.data_shards,
-                        blake3_hash: hash,
-                        size: shard_len,
-                        assigned_nodes: vec![node_id],
-                    });
+                    shards[idx].assigned_nodes.push(node_id);
                 }
                 Err(e) => {
                     tracing::warn!("stripe {stripe_index} shard {idx} write to {node_id} failed: {e}");
                     self.update_peer_rtt(&node_id, 500.0, false);
-                    shard_descriptors[idx] = Some(ShardDescriptor {
-                        index: idx,
-                        is_parity: idx >= profile.data_shards,
-                        blake3_hash: hash,
-                        size: shard_len,
-                        assigned_nodes: Vec::new(),
-                    });
                 }
             }
         }
 
+        let successes = shards.iter().filter(|s| !s.assigned_nodes.is_empty()).count();
         if successes < profile.data_shards {
             return Err(S3FlyError::QuorumUnavailable(format!(
                 "write quorum failed on stripe {stripe_index}: only {successes}/{} shards persisted",
@@ -2110,7 +2126,7 @@ impl HiveOrganism {
             encoded_len: encoded.original_len,
             sse_nonce,
             blake3_root: encoded.blake3_root,
-            shards: shard_descriptors.into_iter().flatten().collect(),
+            shards,
         })
     }
 
@@ -2236,6 +2252,49 @@ impl HiveOrganism {
         Ok(())
     }
 
+    /// The recorded hosts of a shard, plus this computer when its disk has a copy that the record does
+    /// not mention yet. A peer that copies a shard here updates only its own record.
+    fn with_own_copy(&self, shard: &ShardDescriptor) -> Vec<NodeId> {
+        let mut hosts = shard.assigned_nodes.clone();
+        if !hosts.contains(&self.local_node_id)
+            && self.local_shard_store().is_some_and(|store| store.has_shard(&shard.blake3_hash))
+        {
+            hosts.push(self.local_node_id.clone());
+        }
+        hosts
+    }
+
+    /// Where to read each shard from: the best host of every shard first, then the other copies, so a
+    /// host that just went away (and is not marked dead yet) does not fail the read.
+    fn shard_read_order(&self, shards: &[ShardDescriptor]) -> Vec<(usize, String, PeerHandle, f64)> {
+        let by_score = |a: &(usize, String, PeerHandle, f64), b: &(usize, String, PeerHandle, f64)| {
+            b.3.total_cmp(&a.3)
+        };
+        let mut first = Vec::new();
+        let mut fallback = Vec::new();
+        for shard in shards {
+            let mut hosts = Vec::new();
+            for nid in &self.with_own_copy(shard) {
+                if let Some(p) = self.peers.get(nid) {
+                    let info = &p.info;
+                    if info.state == NodeState::Alive && !self.immune.is_quarantined(&info.id) {
+                        let score = self.immune.trust_of(&info.id) / (1.0 + info.ewma_rtt_ms / 10.0)
+                            * (0.4 + 0.6 * info.pheromone_score);
+                        hosts.push((shard.index, shard.blake3_hash.clone(), p.value().clone(), score));
+                    }
+                }
+            }
+            hosts.sort_by(by_score);
+            let mut hosts = hosts.into_iter();
+            first.extend(hosts.next());
+            fallback.extend(hosts);
+        }
+        first.sort_by(by_score);
+        fallback.sort_by(by_score);
+        first.extend(fallback);
+        first
+    }
+
     async fn decode_single_stripe(
         &self,
         meta: &ObjectMetadata,
@@ -2248,27 +2307,7 @@ impl HiveOrganism {
         let total_shards = stripe.shards.len();
         let desired_fanout = (profile.data_shards + genome.hedged_read_fanout).min(total_shards);
 
-        let mut shard_candidates: Vec<(usize, String, PeerHandle, f64)> = Vec::new();
-        for shard in &stripe.shards {
-            let mut best_peer: Option<(PeerHandle, f64)> = None;
-            for nid in &shard.assigned_nodes {
-                if let Some(p) = self.peers.get(nid) {
-                    let info = &p.info;
-                    let trust = self.immune.trust_of(&info.id);
-                    if info.state == NodeState::Alive && !self.immune.is_quarantined(&info.id) {
-                        let score = trust / (1.0 + info.ewma_rtt_ms / 10.0)
-                            * (0.4 + 0.6 * info.pheromone_score);
-                        if best_peer.as_ref().map(|(_, s)| score > *s).unwrap_or(true) {
-                            best_peer = Some((p.value().clone(), score));
-                        }
-                    }
-                }
-            }
-            if let Some((peer, score)) = best_peer {
-                shard_candidates.push((shard.index, shard.blake3_hash.clone(), peer, score));
-            }
-        }
-        shard_candidates.sort_by(|a, b| b.3.total_cmp(&a.3));
+        let shard_candidates = self.shard_read_order(&stripe.shards);
 
         let mut collected: Vec<Option<Vec<u8>>> = vec![None; total_shards];
         let mut valid_count = 0usize;
@@ -2320,6 +2359,9 @@ impl HiveOrganism {
                 self.update_peer_rtt(&node_id, 250.0, false);
             }
 
+            while shard_candidates.get(cursor).is_some_and(|c| collected[c.0].is_some()) {
+                cursor += 1;
+            }
             if valid_count < profile.data_shards && cursor < shard_candidates.len() {
                 let (idx, hash, peer, _) = shard_candidates[cursor].clone();
                 cursor += 1;
@@ -2442,27 +2484,7 @@ impl HiveOrganism {
         let total_shards = legacy_stripe.shards.len();
         let desired_fanout = (profile.data_shards + genome.hedged_read_fanout).min(total_shards);
 
-        let mut shard_candidates: Vec<(usize, String, PeerHandle, f64)> = Vec::new();
-        for shard in &legacy_stripe.shards {
-            let mut best_peer: Option<(PeerHandle, f64)> = None;
-            for nid in &shard.assigned_nodes {
-                if let Some(p) = self.peers.get(nid) {
-                    let info = &p.info;
-                    let trust = self.immune.trust_of(&info.id);
-                    if info.state == NodeState::Alive && !self.immune.is_quarantined(&info.id) {
-                        let score = trust / (1.0 + info.ewma_rtt_ms / 10.0)
-                            * (0.4 + 0.6 * info.pheromone_score);
-                        if best_peer.as_ref().map(|(_, s)| score > *s).unwrap_or(true) {
-                            best_peer = Some((p.value().clone(), score));
-                        }
-                    }
-                }
-            }
-            if let Some((peer, score)) = best_peer {
-                shard_candidates.push((shard.index, shard.blake3_hash.clone(), peer, score));
-            }
-        }
-        shard_candidates.sort_by(|a, b| b.3.total_cmp(&a.3));
+        let shard_candidates = self.shard_read_order(&legacy_stripe.shards);
 
         let mut collected: Vec<Option<Vec<u8>>> = vec![None; total_shards];
         let mut valid_count = 0usize;
@@ -2499,6 +2521,9 @@ impl HiveOrganism {
                 }
             } else if let Ok((_, _, node_id, _)) = joined {
                 self.update_peer_rtt(&node_id, 250.0, false);
+            }
+            while shard_candidates.get(cursor).is_some_and(|c| collected[c.0].is_some()) {
+                cursor += 1;
             }
             if valid_count < profile.data_shards && cursor < shard_candidates.len() {
                 let (idx, hash, peer, _) = shard_candidates[cursor].clone();
@@ -3003,14 +3028,17 @@ impl HiveOrganism {
                 alive_nodes.as_slice()
             };
             // Collect (stripe_index_opt, shard_slice) across all stripes or legacy single block
-            let stripe_sets: Vec<(Option<usize>, Vec<ShardDescriptor>)> = if !obj.stripes.is_empty() {
-                obj.stripes
-                    .iter()
-                    .map(|st| (Some(st.index), st.shards.clone()))
-                    .collect()
-            } else {
-                vec![(None, obj.shards.clone())]
-            };
+            let mut stripe_sets: Vec<(Option<usize>, Vec<ShardDescriptor>)> =
+                shard_sets(&obj).into_iter().map(|(index, shards)| (index, shards.to_vec())).collect();
+            for (stripe_index, shards) in &mut stripe_sets {
+                for shard in shards {
+                    let hosts = self.with_own_copy(shard);
+                    if hosts.len() > shard.assigned_nodes.len() {
+                        self.record_shard_hosts(&obj, *stripe_index, shard.index, hosts.clone());
+                        shard.assigned_nodes = hosts;
+                    }
+                }
+            }
 
             let mut object_unrecoverable = false;
             for (stripe_idx_opt, shard_list) in stripe_sets {
@@ -3192,7 +3220,199 @@ impl HiveOrganism {
             }
         }
 
+        self.copy_shards_that_share_a_host(&alive_nodes).await;
         Ok(report)
+    }
+
+    /// Top up files whose shards crowd onto too few hosts, such as everything saved before a second
+    /// computer joined, so that losing any one host never loses a file.
+    async fn copy_shards_that_share_a_host(&self, alive_nodes: &[NodeInfo]) {
+        if alive_nodes.len() < 2 {
+            return;
+        }
+        for obj in self.metadata.all_live_objects() {
+            let Ok(bucket) = self.require_local_bucket_access(&obj.bucket) else {
+                continue;
+            };
+            if !self.can_access_hive_object(&obj) {
+                continue;
+            }
+            let local_only = self.restrict_storage_placement(&bucket, obj.storage_scope);
+            let hosts: Vec<NodeInfo> = alive_nodes
+                .iter()
+                .filter(|n| !local_only || n.is_virtual || n.id == self.local_node_id)
+                .cloned()
+                .collect();
+            for (stripe_index, shards) in shard_sets(&obj) {
+                let mut assigned: Vec<Vec<NodeId>> =
+                    shards.iter().map(|s| s.assigned_nodes.clone()).collect();
+                let live: Vec<Vec<NodeId>> = assigned
+                    .iter()
+                    .map(|ids| ids.iter().filter(|id| hosts.iter().any(|n| n.id == **id)).cloned().collect())
+                    .collect();
+                for (idx, target) in self.plan_copies(&live, &hosts, obj.erasure_profile.data_shards) {
+                    let hash = &shards[idx].blake3_hash;
+                    let Some(bytes) = self.read_valid_shard(hash, &live[idx]).await else {
+                        continue; // The repair pass above deals with missing or corrupt shards.
+                    };
+                    let Some(peer) = self.peers.get(&target).map(|p| p.value().clone()) else {
+                        continue;
+                    };
+                    if peer.put_shard(hash, &bytes).await.is_err() {
+                        continue;
+                    }
+                    assigned[idx].push(target.clone());
+                    self.record_shard_hosts(&obj, stripe_index, idx, assigned[idx].clone());
+                    self.pace_repair_bytes(bytes.len()).await;
+                    self.emit_event(
+                        OrganismEventKind::ShardHealed,
+                        &target,
+                        format!(
+                            "Copied shard #{idx} of {}/{} to {target} so losing one host cannot lose the file",
+                            obj.bucket, obj.key
+                        ),
+                    );
+                }
+            }
+        }
+    }
+
+    fn record_shard_hosts(
+        &self,
+        obj: &ObjectMetadata,
+        stripe_index: Option<usize>,
+        shard_index: usize,
+        hosts: Vec<NodeId>,
+    ) {
+        let (bucket, key, version) = (&obj.bucket, &obj.key, &obj.version_id);
+        let saved = match stripe_index {
+            Some(stripe) => {
+                self.metadata.update_stripe_shards(bucket, key, version, stripe, shard_index, hosts)
+            }
+            None => self.metadata.update_object_shards(bucket, key, version, shard_index, hosts),
+        };
+        if let Err(e) = saved {
+            tracing::warn!("could not record where a shard of {bucket}/{key} is stored: {e}");
+        }
+    }
+
+    /// Simulated hosts share this computer's disk. Once a real computer has joined they must count as
+    /// this one, or files would look safe while every shard sits on a single disk. With only simulated
+    /// hosts the simulation is left alone, and the apps label it as such.
+    fn simulated_on_this_disk(&self, nodes: &[NodeInfo]) -> HashSet<NodeId> {
+        let real_peer = |n: &NodeInfo| !n.is_virtual && n.id != self.local_node_id && n.is_storage_eligible();
+        if !nodes.iter().any(real_peer) {
+            return HashSet::new();
+        }
+        nodes.iter().filter(|n| n.is_virtual).map(|n| n.id.clone()).collect()
+    }
+
+    /// `plan_single_loss_copies` over physical computers.
+    fn plan_copies(
+        &self,
+        holders: &[Vec<NodeId>],
+        nodes: &[NodeInfo],
+        data_shards: usize,
+    ) -> Vec<(usize, NodeId)> {
+        let simulated = self.simulated_on_this_disk(nodes);
+        let computer = |id: &NodeId| if simulated.contains(id) { self.local_node_id.clone() } else { id.clone() };
+        let hosts: Vec<NodeId> =
+            nodes.iter().filter(|n| n.is_storage_eligible()).map(|n| computer(&n.id)).collect();
+        let holders: Vec<Vec<NodeId>> =
+            holders.iter().map(|ids| ids.iter().map(computer).collect()).collect();
+        plan_single_loss_copies(&holders, &hosts, data_shards)
+    }
+
+    async fn read_valid_shard(&self, hash: &str, holders: &[NodeId]) -> Option<Vec<u8>> {
+        for id in holders {
+            let Some(peer) = self.peers.get(id).map(|p| p.value().clone()) else {
+                continue;
+            };
+            if let Ok((Some(bytes), _)) = peer.get_shard_raw(hash).await {
+                if blake3_hex(&bytes) == hash {
+                    return Some(bytes);
+                }
+            }
+        }
+        None
+    }
+
+    /// Hosts that can be lost at once with every file still readable, measured from where shards are
+    /// now, and how many files would not survive losing one. Files kept on this device on purpose are
+    /// not counted. `None` when there is nothing to measure.
+    fn measured_host_losses(&self, nodes: &[NodeInfo]) -> (Option<usize>, usize) {
+        let routable: HashSet<&str> =
+            nodes.iter().filter(|n| n.is_routable()).map(|n| n.id.as_str()).collect();
+        let simulated = self.simulated_on_this_disk(nodes);
+        let now = Utc::now();
+        // Shared drives are copied member to member, so ask the group who has each piece.
+        let mut members: HashMap<String, Vec<s3_fly_core::torrent::GroupDevice>> = HashMap::new();
+        let mut counted: HashSet<String> = HashSet::new();
+        let mut worst: Option<usize> = None;
+        let mut exposed = 0usize;
+        for obj in self.metadata.all_live_objects() {
+            if obj.storage_scope == StorageVisibility::LocalOnly {
+                continue;
+            }
+            // Peers send private files back under an opaque name; the same shards are one file.
+            let first_shard = shard_sets(&obj).first().and_then(|(_, s)| s.first()).map(|s| s.blake3_hash.clone());
+            if first_shard.is_some_and(|hash| !counted.insert(hash)) {
+                continue;
+            }
+            let devices = members.entry(obj.bucket.clone()).or_insert_with(|| {
+                self.metadata
+                    .get_bucket(&obj.bucket)
+                    .ok()
+                    .and_then(|cfg| self.bucket_group(&cfg))
+                    .map(|group| {
+                        group
+                            .devices
+                            .values()
+                            .filter(|d| !group.is_device_revoked(&d.device_id))
+                            .filter(|d| match self.peers.get(&d.device_id) {
+                                Some(peer) => peer.info.is_routable(),
+                                None => {
+                                    d.online
+                                        && (now - d.last_seen).num_seconds() <= GROUP_DEVICE_STALE_SECS
+                                }
+                            })
+                            .cloned()
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            });
+            let survives = shard_sets(&obj)
+                .into_iter()
+                .map(|(_, shards)| {
+                    let holders: Vec<Vec<NodeId>> = shards
+                        .iter()
+                        .map(|shard| {
+                            let mut ids: Vec<NodeId> = shard
+                                .assigned_nodes
+                                .iter()
+                                .filter(|id| routable.contains(id.as_str()))
+                                .map(|id| if simulated.contains(id) { &self.local_node_id } else { id })
+                                .cloned()
+                                .collect();
+                            ids.extend(
+                                devices
+                                    .iter()
+                                    .filter(|d| d.have_pieces.contains(&shard.blake3_hash))
+                                    .map(|d| d.device_id.clone()),
+                            );
+                            ids.sort();
+                            ids.dedup();
+                            ids
+                        })
+                        .collect();
+                    tolerated_host_losses(&holders, obj.erasure_profile.data_shards)
+                })
+                .min()
+                .unwrap_or(0);
+            exposed += usize::from(survives == 0);
+            worst = Some(worst.map_or(survives, |w| w.min(survives)));
+        }
+        (worst, exposed)
     }
 
     // -------------------------------------------------------------------------
@@ -3463,9 +3683,9 @@ impl HiveOrganism {
                         let known_digests = self.peer_digests.get(&nid).map(|d| d.value().clone());
                         let msg = self.build_gossip_message_for_digests(known_digests.as_ref());
                         if let Ok(reply) = peer.gossip_exchange(&msg).await {
-                            self.peer_digests
-                                .insert(nid.clone(), reply.catalog_digest.bucket_digests.clone());
-                            let _ = self.merge_gossip(reply);
+                            if self.adopt_peer_identity(&nid, &reply.sender) {
+                                let _ = self.merge_gossip(reply);
+                            }
                         }
                     }
                 }
@@ -3495,6 +3715,44 @@ impl HiveOrganism {
                 }
             }
         }
+    }
+
+    /// A peer added by address (`--join`, or a `--peers` entry without its id) sits under a made-up id
+    /// until it answers. Move it to its real one, or it counts as a second computer and is handed twice
+    /// the shards. Returns false when the "peer" turns out to be this node.
+    fn adopt_peer_identity(&self, known_as: &str, sender: &NodeInfo) -> bool {
+        if sender.id == known_as {
+            return true;
+        }
+        if sender.id == self.local_node_id {
+            let is_self = self
+                .peers
+                .get(&self.local_node_id)
+                .is_some_and(|me| me.info.joined_at == sender.joined_at);
+            if is_self {
+                self.peers.remove(known_as);
+            } else if !self.name_clash_reported.swap(true, Ordering::Relaxed) {
+                tracing::error!(
+                    "{} is a different computer that is also named '{}', so it cannot share files \
+                     safely. Start one of them with its own --node-id and a new data folder.",
+                    sender.addr,
+                    sender.id
+                );
+            }
+            return false;
+        }
+        if let Some((_, mut peer)) = self.peers.remove(known_as) {
+            self.peer_digests.remove(known_as);
+            let already_reachable =
+                self.peers.get(&sender.id).is_some_and(|p| p.info.state == NodeState::Alive);
+            if !already_reachable {
+                // Keep the address that just worked rather than the one the peer advertises.
+                peer.info.id = sender.id.clone();
+                peer.info.zone = sender.zone.clone();
+                self.peers.insert(sender.id.clone(), peer);
+            }
+        }
+        true
     }
 
     pub fn build_gossip_message(&self) -> GossipMessage {
@@ -3599,6 +3857,33 @@ impl HiveOrganism {
         out
     }
 
+    /// Peers hold our private files under an opaque name. When one comes back to the device that has
+    /// the original, it is the same file and must not show up a second time.
+    fn drop_echoed_private_files(&self, catalog: &mut CatalogSnapshot) {
+        let owner = self.vault_owner_id();
+        let is_echo = |key: &str, v: &ObjectMetadata| {
+            key.starts_with("vault/") && v.vault_owner_id.as_deref() == Some(owner.as_str())
+        };
+        if !catalog.objects.values().flatten().any(|(key, versions)| versions.iter().any(|v| is_echo(key, v))) {
+            return;
+        }
+        let originals: HashSet<(String, String)> = self
+            .metadata
+            .all_live_objects()
+            .into_iter()
+            .filter(|v| v.vault_owner_id.as_deref() == Some(owner.as_str()) && !v.key.starts_with("vault/"))
+            .map(|v| (v.bucket.clone(), v.effective_revision_id()))
+            .collect();
+        for (bucket, objects) in &mut catalog.objects {
+            objects.retain(|key, versions| {
+                versions.retain(|v| {
+                    !is_echo(key, v) || !originals.contains(&(bucket.clone(), v.effective_revision_id()))
+                });
+                !versions.is_empty()
+            });
+        }
+    }
+
     pub fn merge_gossip(&self, msg: GossipMessage) -> Result<usize> {
         let sender_id = msg.sender.id.clone();
         let sender_is_dormant = msg.sender.device_profile.storage_role == StorageRole::Dormant;
@@ -3619,6 +3904,13 @@ impl HiveOrganism {
                 .map(|s| !s.is_empty())
                 .unwrap_or(false);
             if !has_http && !has_iroh {
+                continue;
+            }
+            // The same address under another id is a peer's made-up name for a computer we already know.
+            let already_known = has_http
+                && !self.peers.contains_key(&peer.id)
+                && self.peers.iter().any(|p| p.info.addr == peer.addr && p.info.state == NodeState::Alive);
+            if already_known {
                 continue;
             }
             if !self.peers.contains_key(&peer.id) {
@@ -3678,6 +3970,7 @@ impl HiveOrganism {
             });
             true
         });
+        self.drop_echoed_private_files(&mut catalog);
         let max_remote_hlc = catalog
             .objects
             .values()
@@ -3766,10 +4059,18 @@ impl HiveOrganism {
         let org1 = Arc::clone(self);
         handles.push(tokio::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(2));
+            let mut hosts = 0;
             loop {
                 interval.tick().await;
                 org1.gossip_tick().await;
                 org1.sync_all_groups().await;
+                // Copy existing files to a computer as soon as it joins, not at the next scrub.
+                let now = org1.list_nodes().iter().filter(|n| n.is_storage_eligible()).count();
+                if now > hosts && now > 1 {
+                    let org = Arc::clone(&org1);
+                    tokio::spawn(async move { org.heal_swarm().await });
+                }
+                hosts = now;
             }
         }));
 
@@ -3966,35 +4267,26 @@ impl HiveOrganism {
         }
 
         let genome = self.cortex.genome();
-        let effective_profile = if alive_nodes >= genome.recommended_profile.total_shards() {
-            genome.recommended_profile
-        } else if alive_nodes <= 1 {
-            ErasureProfile {
-                data_shards: 1,
-                parity_shards: 0,
-            }
-        } else if alive_nodes == 2 {
-            ErasureProfile {
-                data_shards: 1,
-                parity_shards: 1,
-            }
-        } else if alive_nodes == 3 {
-            ErasureProfile {
-                data_shards: 2,
-                parity_shards: 1,
-            }
-        } else if alive_nodes == 4 {
-            ErasureProfile {
-                data_shards: 2,
-                parity_shards: 2,
-            }
+        let written = genome.recommended_profile;
+        let simulated = self.simulated_on_this_disk(&nodes);
+        let hosts =
+            nodes.iter().filter(|n| n.is_storage_eligible() && !simulated.contains(&n.id)).count();
+        let (measured, exposed_objects) = self.measured_host_losses(&nodes);
+        // What new files get: shards wrap when there are fewer hosts than shards, and writes add
+        // copies so that any one host can go.
+        let expected = if hosts < 2 {
+            0
         } else {
-            let k = (alive_nodes * 2 / 3).max(2);
-            let m = alive_nodes.saturating_sub(k).max(1);
-            ErasureProfile {
-                data_shards: k,
-                parity_shards: m,
-            }
+            (written.parity_shards / written.total_shards().div_ceil(hosts)).clamp(1, hosts - 1)
+        };
+        let survives = measured.unwrap_or(expected);
+        let effective_profile = if hosts >= written.total_shards() {
+            written
+        } else if hosts < 2 || survives == 0 {
+            ErasureProfile { data_shards: 1, parity_shards: 0 }
+        } else {
+            let parity_shards = survives.min(hosts - 1);
+            ErasureProfile { data_shards: hosts - parity_shards, parity_shards }
         };
 
         let mttr_hours = (genome.scrub_interval_secs as f64 / 15.0).clamp(0.25, 2.0);
@@ -4002,7 +4294,8 @@ impl HiveOrganism {
             .iter()
             .filter(|n| n.is_routable() && n.device_profile.is_aging())
             .count();
-        let durability = compute_realistic_durability_report(effective_profile, &nodes, mttr_hours);
+        let mut durability = compute_realistic_durability_report(effective_profile, &nodes, mttr_hours);
+        durability.max_simultaneous_losses = survives;
 
         OrganismStatus {
             local_node_id: self.local_node_id.clone(),
@@ -4017,6 +4310,7 @@ impl HiveOrganism {
             total_logical_bytes,
             total_shards_stored,
             degraded_shards,
+            exposed_objects,
             total_heals: self.total_heals.load(Ordering::Relaxed),
             viral_mitosis_clones: self.viral_mitosis_clones.load(Ordering::Relaxed),
             total_youth_migrations: self.total_youth_migrations.load(Ordering::Relaxed),
@@ -5698,6 +5992,15 @@ fn load_or_create_personal_vault(data_dir: &Path, path: &Path) -> PersonalVaultK
     let key = PersonalVaultKey::generate();
     let _ = seal_secret_file(data_dir, path, "personal-vault", key.recovery_phrase());
     key
+}
+
+/// The object's shards per stripe, or its single legacy block (`None`).
+fn shard_sets(obj: &ObjectMetadata) -> Vec<(Option<usize>, &[ShardDescriptor])> {
+    if obj.stripes.is_empty() {
+        vec![(None, &obj.shards)]
+    } else {
+        obj.stripes.iter().map(|st| (Some(st.index), st.shards.as_slice())).collect()
+    }
 }
 
 fn compute_lan_endpoint(bind_addr: &str) -> String {

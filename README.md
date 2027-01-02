@@ -78,6 +78,24 @@ docker run -d --name s3-hive -p 9000:9000 -v s3hive-data:/data \
 
 Open the Web UI at [http://127.0.0.1:9000/ui](http://127.0.0.1:9000/ui) and sign in with `my-web-passcode`.
 
+Browser apps on other sites cannot call this server by default. To let one use the S3 API, name its origin with `--cors-origin https://app.example.com` (or `S3_HIVE_CORS_ORIGINS`). The control API behind the Web UI never accepts requests from other sites.
+
+`--virtual-peers` simulates extra devices on one disk so you can try S3-Hive out. They are not a backup: connect a second machine or a Cloud Witness before you store anything you need.
+
+### Add a second computer
+
+Start both with the same keys and cluster secret, and point the second at the first:
+
+```bash
+# On both computers
+export S3_HIVE_ACCESS_KEY=... S3_HIVE_SECRET_KEY=... S3_HIVE_CLUSTER_SECRET=... S3_HIVE_WEB_PASSCODE=...
+
+s3-hive --bind 0.0.0.0:9000                                      # first computer
+s3-hive --bind 0.0.0.0:9000 --join http://<first-computer>:9000  # second computer
+```
+
+Files are then stored so that either computer can be lost, including files saved before the second one joined. **Backup & Safety** in the web UI shows how many computers you can lose right now. Drives created in the web UI are shared groups: they are copied to each device that joins the group, so invite the second computer from **Sharing**. "This device only" files are never copied.
+
 ### Cargo (Rust CLI binary `s3-hive`)
 
 ```sh

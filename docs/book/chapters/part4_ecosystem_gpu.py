@@ -2134,7 +2134,7 @@ def appendix_a() -> dict:
                 "Table A-5: Complete `s3-fly-node` Command-Line Flag & Environment Variable Reference",
                 ["CLI Flag", "Environment Variable", "Default", "Operational Meaning"],
                 [
-                    ["`--node-id`", "`S3_HIVE_NODE_ID`", "`bee-queen-01`", "Unique Bee host identifier in the swarm."],
+                    ["`--node-id`", "`S3_HIVE_NODE_ID`", "random, saved in the data folder", "Unique Bee host identifier in the swarm."],
                     ["`--bind`", "`S3_HIVE_BIND`", "`0.0.0.0:9000`", "TCP bind address for S3 API, `/_fly/*`, `/_peer/*`, and `/ui`."],
                     ["`--advertise-addr`", "`S3_HIVE_ADVERTISE_ADDR`", "`http://<bind>`", "Reachable peer URL advertised during SWIM gossip (e.g., `http://hive-node-1:9000`)."],
                     ["`--zone`", "`S3_HIVE_ZONE`", "`az-alpha`", "Availability zone / physical failure domain label used by HRW placement & durability math."],
